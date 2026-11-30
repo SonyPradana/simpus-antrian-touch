@@ -31,9 +31,12 @@ type Config struct {
 	// but no row is written to the database. Used when testing the kiosk
 	// against the production server. Default false = take a real number.
 	DryRun bool `json:"dry_run"`
-	// Printer configures the receipt printer. Empty (the default) means no
-	// printer: the number still shows on screen, nothing is printed, and no
-	// error is reported.
+	// Print configures the raster queue card. Empty printer_name means
+	// printing is off: the number still shows on screen and nothing is
+	// printed.
+	Print PrintConfig `json:"print"`
+	// Printer is the pre-0.4 configuration. It is read as a fallback so an
+	// existing config.json keeps printing after an update.
 	Printer PrinterConfig `json:"printer"`
 	// Autostart puts the kiosk in the Windows Run key, so it opens by itself
 	// after a reboot or a power cut. Default false: a development copy must
@@ -42,38 +45,56 @@ type Config struct {
 	Autostart bool `json:"autostart"`
 }
 
-// PrinterConfig points at one ESC/POS printer. Printing is best effort: the
-// kiosk never fails or blocks because a printer is unreachable.
-type PrinterConfig struct {
-	// Name is the printer's name in Windows, character for character. Empty
-	// means printing is off, which is the default: no paper, no log noise.
+// PrintConfig is the card printer. width_dots is the printable area of the
+// head: 384 for 58 mm paper at 203 dpi. The compact/detail layout is chosen
+// from the queue data, not from a config switch.
+type PrintConfig struct {
+	// PrinterName is the printer's name in Windows, character for character.
+	// Empty means printing is off, which is the default.
 	// `Get-Printer | Select-Object Name` lists the candidates.
-	Name string `json:"name"`
-	// Width is the receipt width in characters. 32 for 58 mm, 48 for 80 mm.
-	Width int `json:"width"`
-	// Copies is how many times the receipt is printed. Default 1.
+	PrinterName string `json:"printer_name"`
+	// Faskes is an optional deployment override for the name at the top of
+	// the card. Empty uses the server's BPJS faskes name, then its location.
+	Faskes string `json:"faskes"`
+	// WidthDots is the printable width in dots. Default 384 (58 mm, 203 dpi).
+	WidthDots int `json:"width_dots"`
+	// Copies is how many two-sheet sets are printed. Default 1.
 	Copies int `json:"copies"`
 }
 
-// printerWidth normalises the receipt width. An unset or absurd value falls
-// back to 32 characters (58 mm paper), the most common ticket size.
-func (p *PrinterConfig) printerWidth() int {
-	switch {
-	case p.Width == 0:
-		return 32
-	case p.Width < 20 || p.Width > 96:
-		return 32
-	default:
-		return p.Width
-	}
+// PrinterConfig is the old receipt printer configuration, kept only so an
+// existing config.json does not stop printing after the update.
+type PrinterConfig struct {
+	Name   string `json:"name"`
+	Width  int    `json:"width"`
+	Copies int    `json:"copies"`
 }
 
-// printerCopies normalises the copy count. Zero or less means one copy.
-func (p *PrinterConfig) printerCopies() int {
+// printWidthDots normalises the printable width. It is clamped to the
+// supported 58–80 mm class and rounded down to a whole byte, which the raster
+// command needs.
+func (p *PrintConfig) printWidthDots() int {
+	w := p.WidthDots
+	if w < 256 || w > 576 {
+		return 384
+	}
+	return w - w%8
+}
+
+func (p *PrintConfig) printCopies() int {
 	if p.Copies < 1 {
 		return 1
 	}
 	return p.Copies
+}
+
+// printFaskes returns the optional deployment override. An empty value is
+// intentional: cardFromQueue then uses the server-provided name.
+func (c *Config) printFaskes() string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.Print.Faskes)
 }
 
 const (
@@ -164,9 +185,30 @@ func (c *Config) normalize() {
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.PoscheckID = strings.TrimSpace(c.PoscheckID)
 	c.PetugasID = strings.TrimSpace(c.PetugasID)
+
+	c.Print.PrinterName = strings.TrimSpace(c.Print.PrinterName)
+	c.Print.Faskes = strings.TrimSpace(c.Print.Faskes)
+	if c.Print.WidthDots == 0 {
+		c.Print.WidthDots = 384
+	}
+	if c.Print.WidthDots < 256 || c.Print.WidthDots > 576 {
+		c.Print.WidthDots = 384
+	}
+	c.Print.WidthDots -= c.Print.WidthDots % 8
+	if c.Print.Copies == 0 && c.Printer.Copies > 0 {
+		c.Print.Copies = c.Printer.Copies
+	}
+	if c.Print.Copies < 1 {
+		c.Print.Copies = 1
+	}
+
 	// A trailing space in the printer name is invisible in a text editor but
-	// makes OpenPrinter fail, so it is dropped here.
+	// makes OpenPrinter fail, so it is dropped here. The old printer object
+	// is only a fallback for configurations written before the print object.
 	c.Printer.Name = strings.TrimSpace(c.Printer.Name)
+	if c.Print.PrinterName == "" {
+		c.Print.PrinterName = c.Printer.Name
+	}
 }
 
 func (c *Config) validate() error {

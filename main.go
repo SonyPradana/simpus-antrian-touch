@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -91,7 +92,7 @@ type app struct {
 	// setFullscreen applies the display mode to the MyGo window. Filled in by
 	// main() with the real window; nil in tests, where nothing can be moved.
 	setFullscreen func(bool)
-	// prn prints the ticket after a number is issued. Nil when printing is
+	// prn prints the queue card after a number is issued. Nil when printing is
 	// off, in tests, or when no printer was configured. Printing is best
 	// effort, so a nil printer is a no-op rather than an error.
 	prn printer
@@ -218,7 +219,7 @@ func (a *app) setFullscreenMode(fullscreen bool) {
 	a.log.Event("tampilan: layar penuh=%t", fullscreen)
 }
 
-// printerRow shows which printer is configured and prints a sample ticket on
+// printerRow shows which printer is configured and prints a sample card on
 // demand. Printing is deliberately silent, so a printer that has been
 // unplugged would otherwise go unnoticed until a patient complains.
 func (a *app) printerRow(c *ui.Context) {
@@ -239,11 +240,11 @@ func (a *app) printerRow(c *ui.Context) {
 	}
 }
 
-// testPrint sends a sample ticket. The result is shown in the dialog and
+// testPrint sends a sample card. The result is shown in the dialog and
 // logged, never as a modal: staff testing a printer should not have to dismiss
 // anything to get back to the queue.
 func (a *app) testPrint() {
-	job := encodeReceipt(sampleReceipt(a.now), a.cfg.Printer.printerWidth())
+	job := encodeCardJob(sampleCard(a.cfg, a.now), a.renderOptions())
 	a.printNote = "Mengirim ke " + a.prn.String() + "..."
 	a.async(func() func() {
 		err := a.prn.Print(job, 1)
@@ -486,7 +487,7 @@ func (a *app) queueBody() QueueBody {
 }
 
 // showTicket is the single place a successful queue lands on screen. Both the
-// normal path and ALREADY_REGISTERED come through here, so the ticket is
+// normal path and ALREADY_REGISTERED come through here, so the card is
 // printed exactly once per number.
 func (a *app) showTicket(res *QueueResult) {
 	a.result = res
@@ -494,16 +495,16 @@ func (a *app) showTicket(res *QueueResult) {
 	a.printTicket(res)
 }
 
-// printTicket sends the receipt to the printer. Best effort: the number is
+// printTicket sends the two-sheet card to the printer. Best effort: the number is
 // already on screen and in SIMPUS, so a dead printer must not stop the kiosk
 // or alarm the patient. Failures are logged for staff and nothing else.
 func (a *app) printTicket(res *QueueResult) {
 	if a.prn == nil || res == nil {
 		return
 	}
-	r := receiptFrom(res, a.now)
-	job := encodeReceipt(r, a.cfg.Printer.printerWidth())
-	copies := a.cfg.Printer.printerCopies()
+	card := cardFromQueue(res, a.cfg, a.now)
+	job := encodeCardJob(card, a.renderOptions())
+	copies := a.cfg.Print.printCopies()
 
 	// Printing runs off the UI thread: a slow or unreachable printer must not
 	// freeze the kiosk on the ticket screen.
@@ -511,12 +512,17 @@ func (a *app) printTicket(res *QueueResult) {
 		err := a.prn.Print(job, copies)
 		return func() {
 			if err != nil {
-				a.log.Error("cetak tiket kode=%s gagal: %v", r.Code, err)
+				a.log.Error("cetak tiket kode=%s gagal: %v", card.Code, err)
 				return
 			}
-			a.log.Event("cetak tiket kode=%s copies=%d", r.Code, copies)
+			a.log.Event("cetak tiket kode=%s copies=%d varian=%s lebar=%d",
+				card.Code, copies, card.Variant, a.cfg.Print.printWidthDots())
 		}
 	})
+}
+
+func (a *app) renderOptions() renderOptions {
+	return renderOptions{WidthDots: a.cfg.Print.printWidthDots()}
 }
 
 // submit takes a queue number. QUEUE_BUSY is retried at 1s/2s per the
@@ -571,6 +577,15 @@ func (a *app) submit() {
 }
 
 func main() {
+	// Preview is a development path: render PNG/PDF without opening the
+	// kiosk window and without a physical printer.
+	if len(os.Args) > 1 && os.Args[1] == "preview" {
+		if err := runPreview(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	cfg, path, err := LoadConfig()
 	if err != nil {
 		log.Fatalf("konfigurasi: %v", err)

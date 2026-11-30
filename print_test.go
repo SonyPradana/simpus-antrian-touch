@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,102 +52,411 @@ func ticketResult() *QueueResult {
 	}
 }
 
-// The ticket must carry the number, the patient, and the destination. Those
-// three are what the patient needs and what staff read back at the counter.
-func TestEncodeReceiptContainsTicketFacts(t *testing.T) {
-	res := ticketResult()
-	now := time.Date(2026, 11, 18, 9, 30, 0, 0, time.Local)
-	out := string(encodeReceipt(receiptFrom(res, now), 32))
+func hasText(texts []string, want string) bool {
+	for _, s := range texts {
+		if strings.Contains(s, want) {
+			return true
+		}
+	}
+	return false
+}
 
-	for _, want := range []string{"NOMOR ANTRIAN", "A007", "Siti Rahayu", "Poli Umum", "dr. Ani", "2026-11-18", "3"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("ticket is missing %q", want)
+func TestCardFromQueueMapsFacts(t *testing.T) {
+	res := ticketResult()
+	res.Queue.Waktu = "2026-11-18 09:30:42"
+	res.BPJS = &BPJSStatus{IsBPJS: true, NamaProvider: "Puskesmas Induk"}
+	res.Patient.IsBPJS = true
+	now := time.Date(2026, 11, 18, 9, 30, 0, 0, time.Local)
+	c := cardFromQueue(res, &Config{PoscheckID: "01"}, now)
+
+	if c.Code != "A007" || c.Room != "Poli Umum" || c.Doctor != "dr. Ani" {
+		t.Fatalf("card facts wrong: %+v", c)
+	}
+	if c.Faskes != "Puskesmas Induk" {
+		t.Errorf("faskes %q, want the BPJS provider name", c.Faskes)
+	}
+	if c.Location != "Puskesmas Induk" {
+		t.Errorf("location %q, want BPJS provider", c.Location)
+	}
+	if c.Date != "18 Nov 2026" {
+		t.Errorf("date %q, want 18 Nov 2026", c.Date)
+	}
+	if c.Time != "09.30" || c.TimeDetail != "09.30.42" {
+		t.Errorf("times %q/%q, want 09.30/09.30.42", c.Time, c.TimeDetail)
+	}
+	if c.NoRM != "00-01-23" {
+		t.Errorf("no RM %q, want 00-01-23", c.NoRM)
+	}
+	if c.Guarantor != "BPJS" {
+		t.Errorf("guarantor %q, want BPJS", c.Guarantor)
+	}
+	if c.Variant != variantDetail {
+		t.Errorf("variant %v, want detail", c.Variant)
+	}
+}
+
+func TestCardHeaderFallsBackFromConfigToServer(t *testing.T) {
+	res := ticketResult()
+	res.Lokasi = "Puskesmas Lerep"
+
+	c := cardFromQueue(res, &Config{Print: PrintConfig{Faskes: "  Puskesmas Override  "}}, time.Now())
+	if c.Faskes != "Puskesmas Override" {
+		t.Errorf("config faskes %q, want trimmed override", c.Faskes)
+	}
+
+	res.BPJS = &BPJSStatus{NamaProvider: "Puskesmas BPJS"}
+	c = cardFromQueue(res, &Config{}, time.Now())
+	if c.Faskes != "Puskesmas BPJS" {
+		t.Errorf("faskes %q, want BPJS provider", c.Faskes)
+	}
+
+	res.BPJS = nil
+	c = cardFromQueue(res, &Config{}, time.Now())
+	if c.Faskes != "Puskesmas Lerep" {
+		t.Errorf("faskes %q, want server location", c.Faskes)
+	}
+
+	res.Lokasi = ""
+	c = cardFromQueue(res, &Config{}, time.Now())
+	if c.Faskes != "PUSKESMAS" {
+		t.Errorf("faskes %q, want PUSKESMAS", c.Faskes)
+	}
+}
+
+func TestCardVariantIsAutomatic(t *testing.T) {
+	cases := []struct {
+		name string
+		res  func() *QueueResult
+		want cardVariant
+	}{
+		{
+			name: "existing patient",
+			res:  ticketResult,
+			want: variantDetail,
+		},
+		{
+			name: "blank new patient",
+			res: func() *QueueResult {
+				res := ticketResult()
+				res.Mode = "blank"
+				res.Patient = nil
+				return res
+			},
+			want: variantCompact,
+		},
+		{
+			name: "registration without patient",
+			res: func() *QueueResult {
+				res := ticketResult()
+				res.Patient = nil
+				return res
+			},
+			want: variantCompact,
+		},
+		{
+			name: "patient without name",
+			res: func() *QueueResult {
+				res := ticketResult()
+				res.Patient = &Patient{NoRM: "000123"}
+				return res
+			},
+			want: variantCompact,
+		},
+		{
+			name: "unknown fallback mode",
+			res: func() *QueueResult {
+				res := ticketResult()
+				res.Mode = ""
+				res.Patient = nil
+				return res
+			},
+			want: variantCompact,
+		},
+	}
+	for _, tc := range cases {
+		got := cardFromQueue(tc.res(), &Config{}, time.Now()).Variant
+		if got != tc.want {
+			t.Errorf("%s: variant %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
-// ESC/POS needs the initialise and cut sequences, or the printer ignores the
-// job or never feeds the paper out.
-func TestEncodeReceiptStartsWithInitAndEndsWithCut(t *testing.T) {
-	out := encodeReceipt(receiptFrom(ticketResult(), time.Now()), 32)
-
-	if !bytes.HasPrefix(out, escInit) {
-		t.Error("ticket must start with ESC @")
-	}
-	if !bytes.HasSuffix(out, escFeedCut) {
-		t.Error("ticket must end with feed and cut")
-	}
-}
-
-// dry_run must be obvious on paper too: a number that is not in SIMPUS must
-// never look like a normal ticket.
-func TestEncodeReceiptMarksDryRun(t *testing.T) {
+func TestCardLocationFallsBackToPoscheck(t *testing.T) {
 	res := ticketResult()
-	res.DryRun = true
-	out := string(encodeReceipt(receiptFrom(res, time.Now()), 32))
-
-	if !strings.Contains(out, "MODE UJI") {
-		t.Error("dry-run ticket must say MODE UJI")
+	res.BPJS = &BPJSStatus{}
+	c := cardFromQueue(res, &Config{PoscheckID: "PKD-KEJI"}, time.Now())
+	if c.Location != "PKD-KEJI" {
+		t.Errorf("location %q, want poscheck fallback", c.Location)
 	}
 }
 
-// A new patient has no name yet; the ticket must not show an empty patient
-// line or invent one.
-func TestEncodeReceiptOmitsEmptyPatient(t *testing.T) {
+func TestCardBlankHasNoPatientData(t *testing.T) {
 	res := ticketResult()
 	res.Mode = "blank"
 	res.Patient = nil
-	out := string(encodeReceipt(receiptFrom(res, time.Now()), 32))
-
-	if strings.Contains(out, "Pasien") {
-		t.Error("blank mode must not print a patient line")
+	res.BPJS = nil
+	c := cardFromQueue(res, &Config{PoscheckID: "01"}, time.Now())
+	if c.PatientName != "" || c.NoRM != "" || c.Guarantor != "" {
+		t.Errorf("blank card carries patient data: %+v", c)
 	}
-	if !strings.Contains(out, "Pendaftaran data di loket") {
-		t.Error("blank mode must tell the patient to register at the counter")
+	if !c.Blank {
+		t.Error("blank card is not marked blank")
+	}
+	if c.Variant != variantCompact {
+		t.Errorf("blank card variant %v, want compact", c.Variant)
 	}
 }
 
-// No line may exceed the paper width, or the printer wraps it and the ticket
-// looks broken.
-func TestEncodeReceiptFitsWidth(t *testing.T) {
+func TestFormatCardTime(t *testing.T) {
+	now := time.Date(2026, 11, 18, 9, 30, 7, 0, time.Local)
+	cases := []struct {
+		in           string
+		wantShort    string
+		wantDetailed string
+	}{
+		{"2026-11-18 09:30:42", "09.30", "09.30.42"},
+		{"2026-11-18 09:30", "09.30", "09.30.07"},
+		{"09:30:42", "09.30", "09.30.42"},
+		{"09:30", "09.30", "09.30.07"},
+		{"09.30.42", "09.30", "09.30.42"},
+		{"2026-11-18T09:30:42+07:00", "09.30", "09.30.42"},
+		{"", "09.30", "09.30.07"},
+		{"bukan jam", "09.30", "09.30.07"},
+	}
+	for _, tc := range cases {
+		short, detailed := formatCardTime(tc.in, now)
+		if short != tc.wantShort || detailed != tc.wantDetailed {
+			t.Errorf("formatCardTime(%q) = %q/%q, want %q/%q",
+				tc.in, short, detailed, tc.wantShort, tc.wantDetailed)
+		}
+	}
+
+	if short, detailed := formatCardTime("09:30", time.Time{}); short != "09.30" || detailed != "09.30.00" {
+		t.Errorf("no fallback clock: %q/%q, want 09.30/09.30.00", short, detailed)
+	}
+	if short, detailed := formatCardTime("", time.Time{}); short != "" || detailed != "" {
+		t.Errorf("empty clock: %q/%q, want empty", short, detailed)
+	}
+}
+
+func TestGuaranteeOf(t *testing.T) {
+	active := true
+	inactive := false
+	cases := []struct {
+		name string
+		p    *Patient
+		b    *BPJSStatus
+		want string
+	}{
+		{"umum", &Patient{}, nil, "UMUM"},
+		{"patient bpjs", &Patient{IsBPJS: true}, nil, "BPJS"},
+		{"status bpjs", nil, &BPJSStatus{IsBPJS: true}, "BPJS"},
+		{"inactive", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS (nonaktif)"},
+		{"active", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &active}, "BPJS"},
+	}
+	for _, c := range cases {
+		if got := guaranteeOf(c.p, c.b); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestFormatRM(t *testing.T) {
+	cases := map[string]string{
+		"000123":    "00-01-23",
+		"0012345":   "00-12-345",
+		"123":       "123",
+		"":          "",
+		"00-12-345": "00-12-345",
+	}
+	for in, want := range cases {
+		if got := formatRM(in); got != want {
+			t.Errorf("formatRM(%q)=%q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAgeText(t *testing.T) {
+	now := time.Date(2026, 11, 24, 8, 14, 0, 0, time.Local)
+	if got := ageText("1948-05-12", "2026-11-24", now); got != "78 tahun" {
+		t.Errorf("age %q, want 78 tahun", got)
+	}
+	if got := ageText("1948-11-25", "2026-11-24", now); got != "77 tahun" {
+		t.Errorf("birthday not yet reached: %q, want 77 tahun", got)
+	}
+	if got := ageText("", "2026-11-24", now); got != "" {
+		t.Errorf("empty dob -> %q, want empty", got)
+	}
+}
+
+func TestRenderSheets(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+	patient := renderCard(c, sheetPatient, opts)
+	staff := renderCard(c, sheetStaff, opts)
+
+	if patient.Image.Bounds() != staff.Image.Bounds() {
+		t.Errorf("sheets differ in size: %v vs %v", patient.Image.Bounds(), staff.Image.Bounds())
+	}
+	if !hasText(patient.Texts, "UNTUK PASIEN") {
+		t.Error("patient sheet marker missing")
+	}
+	if !hasText(staff.Texts, "UNTUK PETUGAS") {
+		t.Error("staff sheet marker missing")
+	}
+	if !hasText(patient.Texts, "Di depan Anda: 3 antrian") {
+		t.Error("patient footer missing")
+	}
+	if hasText(staff.Texts, "Di depan Anda") {
+		t.Error("staff sheet must not carry the patient footer")
+	}
+	if !hasText(patient.Texts, "DATA PASIEN") {
+		t.Error("detail card is missing the DATA PASIEN band")
+	}
+	if bytes.Equal(patient.Image.Pix, staff.Image.Pix) {
+		t.Error("patient and staff sheets are identical")
+	}
+}
+
+func TestRenderCompactOmitsPatientData(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+
+	detail := renderCard(c, sheetPatient, opts)
+	c.Variant = variantCompact
+	compact := renderCard(c, sheetPatient, opts)
+
+	if hasText(compact.Texts, "DATA PASIEN") {
+		t.Error("compact card must not have the DATA PASIEN band")
+	}
+	if !hasText(detail.Texts, "DATA PASIEN") {
+		t.Error("detail card is missing the DATA PASIEN band")
+	}
+	for _, forbidden := range []string{
+		"NAMA", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
+		"Lengkapi data di loket",
+	} {
+		if hasText(compact.Texts, forbidden) {
+			t.Errorf("compact card must not contain %q", forbidden)
+		}
+	}
+	if compact.Image.Bounds().Dy() >= detail.Image.Bounds().Dy() {
+		t.Errorf("compact height %d, want less than detail %d",
+			compact.Image.Bounds().Dy(), detail.Image.Bounds().Dy())
+	}
+	if !hasText(compact.Texts, "Di depan Anda: 3 antrian") {
+		t.Error("compact patient footer missing")
+	}
+}
+
+func TestRenderBlankIsCompact(t *testing.T) {
 	res := ticketResult()
-	res.Poli.Nama = strings.Repeat("Poli Sangat Panjang ", 5)
-	res.Patient.Nama = strings.Repeat("Nama Panjang ", 5)
+	res.Mode = "blank"
+	res.Patient = nil
+	res.BPJS = nil
+	c := cardFromQueue(res, &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+	card := renderCard(c, sheetPatient, opts)
 
-	for _, width := range []int{32, 48} {
-		out := string(encodeReceipt(receiptFrom(res, time.Now()), width))
-		for _, line := range strings.Split(stripEscPos(out), "\n") {
-			if len(line) > width {
-				t.Errorf("width %d: line %q is %d chars", width, line, len(line))
-			}
+	if c.Variant != variantCompact {
+		t.Fatalf("blank variant %v, want compact", c.Variant)
+	}
+	if hasText(card.Texts, "DATA PASIEN") {
+		t.Error("blank card must not have the DATA PASIEN band")
+	}
+	for _, forbidden := range []string{
+		"NAMA", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
+		"Lengkapi data di loket", "Siti Rahayu",
+	} {
+		if hasText(card.Texts, forbidden) {
+			t.Errorf("blank compact card must not contain %q", forbidden)
+		}
+	}
+	if !hasText(card.Texts, "NOMOR ANTRIAN") {
+		t.Error("blank compact card should still look like a queue card")
+	}
+
+	// Even if a caller forces detail, a blank card stays queue-only.
+	c.Variant = variantDetail
+	forced := renderCard(c, sheetPatient, opts)
+	if hasText(forced.Texts, "DATA PASIEN") {
+		t.Error("forced detail must not add patient data to a blank card")
+	}
+}
+
+func TestRenderSampleAndDryRunMarked(t *testing.T) {
+	c := sampleCard(&Config{}, time.Now())
+	c.DryRun = true
+	card := renderCard(c, sheetPatient, renderOptions{WidthDots: 384})
+
+	for _, want := range []string{
+		"CONTOH - TES CETAK",
+		"INI TES, BUKAN NOMOR ANTRIAN",
+		"MODE UJI",
+		"TIDAK TERSIMPAN DI SIMPUS",
+	} {
+		if !hasText(card.Texts, want) {
+			t.Errorf("sample card is missing %q", want)
 		}
 	}
 }
 
-// stripEscPos removes ESC/POS command sequences so a test can measure what
-// actually reaches the paper. Each command this encoder uses is ESC/GS
-// followed by one byte and, for the ones used here, one argument byte.
-func stripEscPos(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c != 0x1B && c != 0x1D {
-			b.WriteByte(c)
-			continue
-		}
-		cmd := s[i+1]
-		switch cmd {
-		case '@': // initialise: no argument
-			i++
-		case 'a', 'E', '!': // align, bold, size: one argument
-			i += 2
-		case 'V': // cut: mode + feed
-			i += 3
-		default:
-			i++
-		}
+func TestEncodeCardJobHasTwoSheetsAndCuts(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+	job := encodeCardJob(c, opts)
+
+	if !bytes.HasPrefix(job, escInit) {
+		t.Error("job must start with ESC @")
 	}
-	return b.String()
+	header := []byte{0x1D, 0x76, 0x30, 0x00}
+	if n := bytes.Count(job, header); n != 2 {
+		t.Errorf("raster headers %d, want 2", n)
+	}
+	if n := bytes.Count(job, escFeedCut); n != 2 {
+		t.Errorf("cut sequences %d, want 2", n)
+	}
+	idx := bytes.Index(job, header)
+	if idx < 0 || idx+8 > len(job) {
+		t.Fatal("raster header not found")
+	}
+	hdr := job[idx : idx+8]
+	stride := int(hdr[4]) | int(hdr[5])<<8
+	height := int(hdr[6]) | int(hdr[7])<<8
+	if stride != 48 {
+		t.Errorf("raster stride %d, want 48 bytes (384 dots)", stride)
+	}
+	if height < 500 {
+		t.Errorf("raster height %d, want a full card", height)
+	}
+}
+
+func TestWritePDF(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+	patient := renderCard(c, sheetPatient, opts).Image
+	staff := renderCard(c, sheetStaff, opts).Image
+
+	path := filepath.Join(t.TempDir(), "kartu.pdf")
+	if err := writePDF(path, []*image.Gray{patient, staff}, 384); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte("%PDF-1.4")) {
+		t.Error("PDF header missing")
+	}
+	if !bytes.Contains(data, []byte("/Count 2")) {
+		t.Error("PDF must contain two pages")
+	}
+	if !bytes.Contains(data, []byte("/Subtype /Image")) {
+		t.Error("PDF must contain raster images")
+	}
+	if !bytes.HasSuffix(bytes.TrimSpace(data), []byte("%%EOF")) {
+		t.Error("PDF EOF missing")
+	}
 }
 
 // Printing is best effort. A failed print must not clear the result, must not
@@ -168,8 +480,8 @@ func TestPrintTicketFailureDoesNotBreakTheFlow(t *testing.T) {
 	}
 }
 
-// With a working printer the ticket is printed exactly once per number, and
-// the queue screen still appears.
+// With a working printer the two-sheet job is sent exactly once per number,
+// and the queue screen still appears.
 func TestPrintTicketHappensOnce(t *testing.T) {
 	a := testApp()
 	fake := &fakePrinter{}
@@ -182,10 +494,10 @@ func TestPrintTicketHappensOnce(t *testing.T) {
 		t.Fatalf("print called %d times, want 1", fake.calls)
 	}
 	if len(fake.jobs) != 1 || len(fake.jobs[0]) == 0 {
-		t.Fatal("no ticket bytes were sent")
+		t.Fatal("no card bytes were sent")
 	}
-	if !strings.Contains(string(fake.jobs[0]), "A007") {
-		t.Error("printed ticket is missing the queue code")
+	if !bytes.Contains(fake.jobs[0], []byte{0x1D, 0x76, 0x30, 0x00}) {
+		t.Error("job does not contain an ESC/POS raster image")
 	}
 	if a.screen != screenTicket {
 		t.Error("ticket screen must still be shown")
@@ -206,30 +518,59 @@ func TestPrintTicketWithoutPrinterIsNoop(t *testing.T) {
 }
 
 // Copies reach the printer as configured, and a nonsense value is clamped
-// rather than sending zero tickets.
-func TestPrinterConfigNormalises(t *testing.T) {
+// rather than sending zero sets.
+func TestPrintConfigNormalises(t *testing.T) {
 	cases := []struct {
-		cfg        PrinterConfig
+		cfg        PrintConfig
 		wantWidth  int
 		wantCopies int
 	}{
-		{PrinterConfig{}, 32, 1},
-		{PrinterConfig{Width: 48, Copies: 2}, 48, 2},
-		{PrinterConfig{Width: 5, Copies: 0}, 32, 1},
-		{PrinterConfig{Width: 500, Copies: -3}, 32, 1},
+		{PrintConfig{}, 384, 1},
+		{PrintConfig{WidthDots: 576, Copies: 2}, 576, 2},
+		{PrintConfig{WidthDots: 5, Copies: 0}, 384, 1},
+		{PrintConfig{WidthDots: 500, Copies: -3}, 496, 1},
 	}
 	for _, c := range cases {
-		if got := c.cfg.printerWidth(); got != c.wantWidth {
-			t.Errorf("width %d -> %d, want %d", c.cfg.Width, got, c.wantWidth)
+		if got := c.cfg.printWidthDots(); got != c.wantWidth {
+			t.Errorf("width %d -> %d, want %d", c.cfg.WidthDots, got, c.wantWidth)
 		}
-		if got := c.cfg.printerCopies(); got != c.wantCopies {
+		if got := c.cfg.printCopies(); got != c.wantCopies {
 			t.Errorf("copies %d -> %d, want %d", c.cfg.Copies, got, c.wantCopies)
 		}
 	}
 }
 
-// printerFromConfig returns nil when no printer is named. There is no separate
-// on/off switch, so the two cannot disagree.
+// A config written before the print object must keep working: the old name
+// and copy count are inherited, and the width is rounded to whole bytes.
+func TestLoadConfigPrintFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	body := `{"mock":true,"printer":{"name":"  EPSON TM-T82  ","width":48,"copies":2},` +
+		`"print":{"faskes":"  Puskesmas Lerep  ","width_dots":383}}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_FILE", path)
+
+	cfg, _, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Print.PrinterName != "EPSON TM-T82" {
+		t.Errorf("printer name %q, want the trimmed legacy name", cfg.Print.PrinterName)
+	}
+	if cfg.Print.Faskes != "Puskesmas Lerep" {
+		t.Errorf("faskes %q, want it trimmed", cfg.Print.Faskes)
+	}
+	if cfg.Print.WidthDots != 376 {
+		t.Errorf("width %d, want 376 (383 rounded down to a byte)", cfg.Print.WidthDots)
+	}
+	if cfg.Print.Copies != 2 {
+		t.Errorf("copies %d, want the legacy 2", cfg.Print.Copies)
+	}
+}
+
+// printerFromConfig returns nil when no printer is named. The old printer
+// object still works so an existing config does not stop printing.
 func TestPrinterFromConfig(t *testing.T) {
 	cases := []struct {
 		name string
@@ -237,7 +578,8 @@ func TestPrinterFromConfig(t *testing.T) {
 		want bool
 	}{
 		{"off by default", &Config{}, false},
-		{"named", &Config{Printer: PrinterConfig{Name: "EPSON TM-T82"}}, true},
+		{"print object", &Config{Print: PrintConfig{PrinterName: "EPSON TM-T82"}}, true},
+		{"legacy object", &Config{Printer: PrinterConfig{Name: "EPSON TM-T82"}}, true},
 		{"nil config", nil, false},
 	}
 	for _, c := range cases {
@@ -249,7 +591,7 @@ func TestPrinterFromConfig(t *testing.T) {
 
 	// A name padded with spaces is invisible in a text editor but makes
 	// OpenPrinter fail, so LoadConfig trims it before it gets here.
-	cfg := &Config{Printer: PrinterConfig{Name: "  EPSON TM-T82  "}}
+	cfg := &Config{Print: PrintConfig{PrinterName: "  EPSON TM-T82  "}}
 	cfg.normalize()
 	got := printerFromConfig(cfg)
 	if got == nil {
@@ -260,56 +602,16 @@ func TestPrinterFromConfig(t *testing.T) {
 	}
 }
 
-// A code-page based thermal printer prints bytes above 0x7F as garbage, and a
-// multi-byte character would break every column after it.
-func TestEncodeReceiptStaysASCII(t *testing.T) {
-	res := ticketResult()
-	res.Patient.Nama = "Siti Rahayu ñü"
-	res.Poli.Nama = "Poli Umum – Anak"
-	out := string(encodeReceipt(receiptFrom(res, time.Now()), 32))
-
-	for _, r := range out {
-		if r > 0x7F {
-			t.Fatalf("non-ASCII %q reached the printer", r)
-		}
-	}
-	if !strings.Contains(out, "Siti Rahayu ??") {
-		t.Errorf("non-ASCII characters should become ?, got %q", stripEscPos(out))
-	}
-}
-
-// No fixed line may be cut. A ".." on a ticket means a sentence lost its end
-// on 58 mm paper, which is how the dry-run warning would have read.
-func TestEncodeReceiptFitsEveryFixedLine(t *testing.T) {
-	dry := ticketResult()
-	dry.DryRun = true
-	blank := ticketResult()
-	blank.Mode = "blank"
-	blank.Patient = nil
-
-	now := time.Now()
-	for _, r := range []receipt{
-		receiptFrom(ticketResult(), now),
-		receiptFrom(dry, now),
-		receiptFrom(blank, now),
-		sampleReceipt(now),
-	} {
-		out := stripEscPos(string(encodeReceipt(r, 32)))
-		if strings.Contains(out, "..") {
-			t.Errorf("fixed text is truncated at 32 columns:\n%s", out)
-		}
-	}
-}
-
-// The sample ticket must be recognisable as a test, or it will be handed to a
+// The sample card must be recognisable as a test, or it will be handed to a
 // patient as a real number.
-func TestSampleReceiptIsMarked(t *testing.T) {
-	out := string(encodeReceipt(sampleReceipt(time.Now()), 32))
-	if !strings.Contains(out, "CONTOH") {
-		t.Error("sample ticket must say CONTOH")
+func TestSampleCardIsMarked(t *testing.T) {
+	c := sampleCard(&Config{}, time.Now())
+	card := renderCard(c, sheetPatient, renderOptions{WidthDots: 384})
+	if !hasText(card.Texts, "CONTOH") {
+		t.Error("sample card must say CONTOH")
 	}
-	if !strings.Contains(out, "NOMOR ANTRIAN") {
-		t.Error("sample ticket should look like a real one")
+	if !hasText(card.Texts, "NOMOR ANTRIAN") {
+		t.Error("sample card should look like a real one")
 	}
 }
 

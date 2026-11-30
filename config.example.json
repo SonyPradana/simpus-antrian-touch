@@ -7,9 +7,10 @@
   "dry_run": true,
   "windowed": false,
   "autostart": false,
-  "printer": {
-    "name": "",
-    "width": 32,
+  "print": {
+    "printer_name": "",
+    "faskes": "",
+    "width_dots": 384,
     "copies": 1
   }
 }

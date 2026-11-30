@@ -314,8 +314,8 @@ func TestConfigExampleShipsSafeDefaults(t *testing.T) {
 	if cfg.Autostart {
 		t.Error("config.example.json must ship autostart=false")
 	}
-	if cfg.Printer.Name != "" {
-		t.Error("config.example.json must ship printing off (empty printer.name)")
+	if cfg.Print.PrinterName != "" {
+		t.Error("config.example.json must ship printing off (empty print.printer_name)")
 	}
 }
 

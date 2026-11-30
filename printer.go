@@ -39,7 +39,7 @@ type docInfo1 struct {
 type rawPrinter struct {
 	name string
 
-	// mu serialises jobs. Two tickets printing at once would interleave
+	// mu serialises jobs. Two cards printing at once would interleave
 	// their bytes on the same printer.
 	mu sync.Mutex
 }
@@ -97,7 +97,7 @@ func (p *rawPrinter) Print(job []byte, copies int) error {
 		return fmt.Errorf("mulai dokumen di %q: %w", p.name, callErr)
 	}
 	// EndDocPrinter must run even when writing fails, or the spooler keeps
-	// the job open and the next ticket queues behind a dead one.
+	// the job open and the next card queues behind a dead one.
 	defer procEndDocPrinter.Call(uintptr(handle))
 
 	if ok, _, callErr := procStartPagePrinter.Call(uintptr(handle)); ok == 0 {
@@ -129,7 +129,10 @@ func printerFromConfig(cfg *Config) printer {
 	if cfg == nil {
 		return nil
 	}
-	name := cfg.Printer.Name
+	name := cfg.Print.PrinterName
+	if name == "" {
+		name = cfg.Printer.Name
+	}
 	if name == "" {
 		return nil
 	}

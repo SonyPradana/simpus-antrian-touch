@@ -5,7 +5,8 @@ Registration queue kiosk for patients, written with **MyGo native**
 drawn by MyGo from Go code.
 
 This application only calls the APM facade `simpus-antrian-server`
-(`/api/v1/apm/*`). Release 1 does not print tickets.
+(`/api/v1/apm/*`). When a printer is configured, every issued number is printed
+as a two-sheet queue card: one sheet for the patient, one for staff.
 
 ## Running
 
@@ -49,9 +50,10 @@ Copy-Item config.example.json config.json
 | `mock` | `true` uses invented data in memory, without a server |
 | `dry_run` | `true` = the server computes the number without writing to the database. The example file ships with `true` so a fresh install never writes; set it to `false` once the kiosk is ready to issue real queue numbers |
 | `windowed` | `true` = a normal window that can be closed. Development only |
-| `printer.name` | exact Windows printer name. Empty = printing off, which is the default |
-| `printer.width` | characters per line: `32` for 58 mm paper, `48` for 80 mm. Default 32 |
-| `printer.copies` | copies of each ticket. Default 1 |
+| `print.printer_name` | exact Windows printer name. Empty = printing off, which is the default |
+| `print.faskes` | optional deployment override for the name at the top of the card. Empty uses the server's BPJS faskes name, then its location; the last resort is `PUSKESMAS` |
+| `print.width_dots` | printable width in dots: `384` for 58 mm paper at 203 dpi. Default 384 |
+| `print.copies` | number of two-sheet sets. Default 1 |
 | `autostart` | `true` = the kiosk adds itself to the Windows Run key so it opens after a reboot. Default `false` |
 
 `config.example.json` ships with `dry_run: true`. This is deliberate: copying
@@ -65,8 +67,9 @@ Leaving `dry_run: true` is safe but useless in production: patients receive a
 number that the polyclinic never sees.
 
 `config.json` and `log/` are not committed because they contain the API key.
-There is no `.gitignore` in this repo — do not `git add` those files, and do
-not add `config.json` to the repo.
+`build/` and `preview/` are generated output. There is no `.gitignore` in this
+repo — do not `git add` those folders, and do not add `config.json` to the
+repo.
 
 When `mock: false`, `api_key` and `poscheck_id` must be filled in; the app
 refuses to start with a message naming which field is empty. If the file was
@@ -107,12 +110,53 @@ Copy-Item 'C:\simpus-antrian\config.example.json' "$dir\config.json"
 
 That kiosk must then run as the same Windows user that set the variable.
 
-## Receipt printer
+## Queue card printer
 
-Printing is off until `printer.name` names a printer; an empty name is how it is
-switched off, so there is no separate switch to fall out of step. When it is
-set, every issued number prints one ESC/POS ticket through the Windows spooler:
-no extra dependency, and the printer's own driver does the work.
+Printing is off until `print.printer_name` names a printer; an empty name is
+how it is switched off, so there is no separate switch to fall out of step.
+When set, every issued number prints **two sheets in one job**: the patient
+sheet, a cut, the staff sheet, a cut.
+
+```json
+"print": {
+  "printer_name": "EPSON TM-T82 Receipt",
+  "faskes": "",
+  "width_dots": 384,
+  "copies": 1
+}
+```
+
+The card is rendered to a 1-bit bitmap and sent as an ESC/POS raster image, not
+as native printer text. That is what makes the Archivo Black number, IBM Plex
+Sans body, dotted rules, black bands and the scissors cut line
+match the design. The fonts are embedded in the exe under the SIL Open Font
+License; there is no font install step on the kiosk. The OFL texts live in
+`assets/fonts/` and are included in the portable zip.
+
+`width_dots` is the printable width of the head: 384 for 58 mm paper at
+203 dpi. The design canvas adds 28 dots of margin on each side, but those
+margins are cropped before the raster is sent, because the print head cannot
+put ink there.
+
+The layout is chosen automatically from the queue response, not from a config
+switch:
+
+- **detail**: an existing patient with a name. It keeps the DATA PASIEN block
+  with name, birth date, age, RM number and guarantee, and prints the time
+  down to the second (`08.14.32`).
+- **compact**: a new patient, a blank queue, a fallback without patient data,
+  or an incomplete result. It stops before DATA PASIEN and prints only the
+  queue details and time to the minute (`08.14`). There is no blank patient
+  form on the card; identity is completed at the counter.
+
+The top header uses `print.faskes` when set, then the server's BPJS provider
+name (`bpjs.nama_provider`), then the server's location (`lokasi`), and finally
+`PUSKESMAS`. The margins are kept tight: 12 dots at the top and 12 dots after
+the cut line, so each sheet uses less paper without moving the cutter.
+
+`SERVER_PROMPT.md` contains the follow-up request for
+`simpus-antrian-server`: keep the faskes name non-empty at registration and
+keep `waktu` at second precision.
 
 Install the printer in Windows first, the way the vendor instructs, then copy
 its name exactly — a typo is the most common failure:
@@ -121,39 +165,47 @@ its name exactly — a typo is the most common failure:
 Get-Printer | Select-Object Name, DriverName
 ```
 
-```json
-"printer": { "name": "EPSON TM-T82 Receipt", "width": 32, "copies": 1 }
-```
-
-| Paper | `width` |
-|---|---|
-| 58 mm | 32 |
-| 80 mm | 48 |
-
-`copies: 2` prints the same ticket twice, for the patient and the file. The
-ticket ends with a cut command, so the printer needs a cutter or staff tear the
-paper.
-
 Printing is **best effort**. The number is already on screen and in SIMPUS, so
 a printer that is off, unplugged, or out of paper never blocks the patient and
 never shows a message: the failure only goes to `log/` and the kiosk keeps
 issuing numbers. That silence is why the Petugas menu has **Tes cetak**: it
-sends a sample ticket and reports the result in the dialog, which is the only
-place a broken printer becomes visible before a patient finds it.
+sends the two-sheet sample and reports the result in the dialog, which is the
+only place a broken printer becomes visible before a patient finds it.
 
-The ticket is plain ASCII on purpose. Thermal printers boot into a single-byte
-code page, not UTF-8, so anything outside ASCII prints as `?` rather than
-arriving as garbage and shifting every column after it.
+`dry_run: true` cards print too, marked **MODE UJI** and **TIDAK TERSIMPAN DI
+SIMPUS**, so the printer can be checked against the real server without
+creating a visit.
 
-`dry_run: true` tickets print too, marked **MODE UJI**, so the printer can be
-checked against the real server without creating a visit.
+The old `printer` object (`printer.name`, `printer.copies`) is still read as a
+fallback, so an existing `config.json` keeps printing after an update.
+
+### Testing without a printer
+
+`preview` renders the real bitmap without opening the kiosk window and writes
+PNG plus PDF:
+
+```powershell
+go run . preview -out preview
+```
+
+It produces both variants, both sheets, a blank compact card and the sample
+card. The PDF pages are 58 mm wide at the default 384 dots, with the raster
+centred exactly where the thermal printer would put it. Print the PDF at
+**100% / Actual size**, not “Fit to page”, if the paper check needs to match
+the real width. PNG files are 440 px wide including the 28-dot design margins
+and are the easiest way to review spacing.
+
+`preview` flags: `-variant detail|compact|all`, `-width`, `-faskes`, `-lokasi`.
+The flag only forces a layout for review; the kiosk chooses the layout
+automatically.
+`preview/` is generated output; do not commit it.
 
 No printer on the dev PC? Any installed printer proves the plumbing, and
 **Send To OneNote 16** is handy when it exists: its port is `nul:`, so the job
 succeeds and nothing is printed.
 
 ```json
-"printer": { "name": "Send To OneNote 16" }
+"print": { "printer_name": "Send To OneNote 16" }
 ```
 
 ## Autostart after a power cut
@@ -304,16 +356,22 @@ with `tt.Advance`.
 
 | File | Content |
 |---|---|
-| `main.go` | kiosk state, screen actions, timer, `main()` |
+| `main.go` | kiosk state, screen actions, timer, `main()`, preview branch |
 | `view.go` | 7 screens, all functions of state |
 | `ident.go` | identity auto-detection rules (`ParseIdentifier`, `CleanIdentifier`) |
 | `kiosk.go` | `kioskOptions` + `windowLockFor`/`applyWindowMode` (window locks and display mode) |
 | `api.go` | APM HTTP client + contract types + `ModeForLookup`/`VerdictOf` |
 | `mock.go` | invented data for `mock: true` |
 | `config.go` | `config.json` and its validation |
+| `card.go` | card data mapping, date/time/age/RM/guarantee formatting |
+| `render.go` | 1-bit card layout, embedded fonts, boxes/rules/scissors |
+| `raster.go` | ESC/POS `GS v 0` encoder and two-sheet job |
+| `preview.go` | `preview` command: PNG output without a printer |
+| `pdf.go` | minimal paper-width PDF writer for print testing |
 | `log.go` | daily log `log/kiosk-YYYY-MM-DD.log` |
 | `theme.go` | Kanagawa Lotus palette |
 | `keypad.go` | on-screen numeric keyboard |
+| `assets/fonts/` | Archivo Black + IBM Plex Sans TTF and their OFL license texts, embedded at build time |
 
 Network data never touches state from another goroutine: results are installed
 through `Window.Update`, and answers that arrive after the patient has left are
@@ -382,7 +440,7 @@ publish if the tag does not match `version` in `mygo.json`, then attaches:
 
 | Asset | Contents |
 |---|---|
-| `simpus-antrian-interactive-<version>-windows-amd64.zip` | exe, `config.example.json`, `README.md`, `LICENSE` |
+| `simpus-antrian-interactive-<version>-windows-amd64.zip` | exe, `config.example.json`, `README.md`, `LICENSE`, `OFL-*.txt` |
 | `simpus-antrian-interactive-setup-<version>-amd64.exe` | installer |
 | `SHA256SUMS.txt` | checksums for both |
 
@@ -394,12 +452,12 @@ and start the exe. A bare exe is never published, because without a
 Verify a download before copying it to a kiosk:
 
 ```powershell
-Get-FileHash .\simpus-antrian-interactive-0.1.0-windows-amd64.zip -Algorithm SHA256
+Get-FileHash .\simpus-antrian-interactive-0.4.1-windows-amd64.zip -Algorithm SHA256
 ```
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
 Bump `version` in `mygo.json` before tagging; the zip and installer names come
