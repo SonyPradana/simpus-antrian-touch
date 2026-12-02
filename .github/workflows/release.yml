@@ -50,6 +50,9 @@ jobs:
           Copy-Item config.example.json $stage
           Copy-Item README.md $stage
           Copy-Item LICENSE $stage
+          # The fonts are embedded in the exe; the OFL requires their license
+          # texts to travel with the binary.
+          Copy-Item assets/fonts/OFL-*.txt $stage
 
           $zip = "build/simpus-antrian-interactive-$version-windows-amd64.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
