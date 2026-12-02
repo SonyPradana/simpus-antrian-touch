@@ -264,24 +264,21 @@ func TestPrintServerStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Before any print the code is unknown: the flag is "menunggu" and there
-	// is no patient data to validate.
+	// Before any print the code is unknown to this kiosk: 404, not a fake
+	// "menunggu". The registry only holds what was printed since start.
 	rec := printServerRequest(t, s, http.MethodGet, "/api/print/A001", "secret", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status before print = %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status before print = %d, want 404", rec.Code)
 	}
-	var st statusResult
-	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
-		t.Fatal(err)
-	}
-	if st.Printer != "menunggu" || st.BirthDateValid {
-		t.Fatalf("status before print = %+v", st)
+	if !strings.Contains(rec.Body.String(), "QUEUE_NOT_FOUND") {
+		t.Fatalf("status before print body = %s, want QUEUE_NOT_FOUND", rec.Body.String())
 	}
 
 	if rec := printServerRequest(t, s, http.MethodPost, "/api/print", "secret", string(body)); rec.Code != http.StatusOK {
 		t.Fatalf("print status = %d", rec.Code)
 	}
 	rec = printServerRequest(t, s, http.MethodGet, "/api/print/A001", "secret", "")
+	var st statusResult
 	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}

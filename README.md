@@ -230,10 +230,15 @@ error handling is unchanged:
 |---|---|---|
 | `400` | `INVALID_REQUEST` | Invalid JSON, unknown field, or empty `kode` |
 | `401` | `UNAUTHORIZED` | `X-API-Key` is missing or invalid |
+| `404` | `QUEUE_NOT_FOUND` | `GET /api/print/{kode}` for a code never printed today |
 | `409` | `ALREADY_PRINTED` | The code was printed by this kiosk today; `force: true` skips it |
 | `422` | `QUEUE_DATA_MISSING` | No `queue` in the body |
 | `502` | `PRINT_FAILED` | The printer refused the job |
 | `503` | `PRINT_NOT_CONFIGURED` | No printer configured, or `api_key` empty |
+
+The full contract lives in [`docs/api.md`](docs/api.md). The client depends on
+that document only, so a future print relay can replace the direct connection
+without a client change.
 
 The duplicate guard is in memory: one kiosk process owns one printer, so a
 per-day set of printed codes answers the second request with
