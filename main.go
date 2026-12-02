@@ -612,6 +612,19 @@ func main() {
 		lg.Event("printer mati: nomor hanya tampil di layar")
 	}
 
+	// The print API shares the kiosk's printer and config. It runs beside the
+	// UI loop, so a client request never touches the MyGo window.
+	if addr, err := cfg.printServerEnabled(); err != nil {
+		log.Fatalf("print server: %v", err)
+	} else if addr != "" {
+		srv := newPrintServer(cfg, lg, a.prn)
+		go func() {
+			if err := runPrintServer(srv, addr, lg); err != nil {
+				log.Fatalf("print server: %v", err)
+			}
+		}()
+	}
+
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(kioskOptions(cfg, a.view))
 		a.update = win.Update
