@@ -54,6 +54,8 @@ Copy-Item config.example.json config.json
 | `print.faskes` | optional deployment override for the name at the top of the card. Empty uses the server's BPJS faskes name, then its location; the last resort is `PUSKESMAS` |
 | `print.width_dots` | printable width in dots: `384` for 58 mm paper at 203 dpi. Default 384 |
 | `print.copies` | number of two-sheet sets. Default 1 |
+| `print_server.addr` | listen address of the print API, for example `:8081`. Empty = print server off, which is the default |
+| `print_server.api_key` | secret clients send as `X-API-Key`. Required when `addr` is set; an empty key refuses to start the server |
 | `autostart` | `true` = the kiosk adds itself to the Windows Run key so it opens after a reboot. Default `false` |
 
 `config.example.json` ships with `dry_run: true`. This is deliberate: copying
@@ -178,6 +180,75 @@ creating a visit.
 
 The old `printer` object (`printer.name`, `printer.copies`) is still read as a
 fallback, so an existing `config.json` keeps printing after an update.
+
+## Print server
+
+The kiosk is also the print server. `simpus-antrian-client` used to call
+`simpus-antrian-terminal`, which only wrote a `printer='medium'` flag to MySQL
+and left the printing to the legacy print server. That database and that flag
+are gone: the client sends the full queue result it already holds from the APM
+response, the card is rendered by the same renderer the kiosk uses, and the
+bytes go straight to the thermal printer.
+
+```json
+"print_server": {
+  "addr": ":8081",
+  "api_key": "print-secret"
+}
+```
+
+An empty `addr` is off, the same convention as an empty `printer_name`. A set
+`addr` with an empty `api_key` refuses to start the kiosk: the operator must
+not discover the missing key from a client's 401.
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/api/print` | Yes | Render and print the card for one queue code |
+| `GET` | `/api/print/{kode}` | Yes | Check the print state of a code |
+| `GET` | `/healthz` | No | Process check; `db` is always `ok` because there is no database |
+
+`POST /api/print` keeps the old terminal contract plus one field:
+
+```json
+{
+  "kode": "A001",
+  "force": false,
+  "queue": { "mode": "registration", "patient": { "nama": "..." }, "poli": { "nama": "..." }, "antrian": { "kode": "A001" } }
+}
+```
+
+`queue` is the APM queue result the client received from
+`POST /api/v1/apm/queue`. Without it the server answers
+`422 QUEUE_DATA_MISSING`: a compact card from a bare code would drop the
+patient name, so the client is asked to send what it already holds. `kode`
+follows `queue.antrian.kode` when both are present.
+
+Responses and errors use the same shapes as the old terminal, so the client's
+error handling is unchanged:
+
+| HTTP | `error.code` | Cause |
+|---|---|---|
+| `400` | `INVALID_REQUEST` | Invalid JSON, unknown field, or empty `kode` |
+| `401` | `UNAUTHORIZED` | `X-API-Key` is missing or invalid |
+| `409` | `ALREADY_PRINTED` | The code was printed by this kiosk today; `force: true` skips it |
+| `422` | `QUEUE_DATA_MISSING` | No `queue` in the body |
+| `502` | `PRINT_FAILED` | The printer refused the job |
+| `503` | `PRINT_NOT_CONFIGURED` | No printer configured, or `api_key` empty |
+
+The duplicate guard is in memory: one kiosk process owns one printer, so a
+per-day set of printed codes answers the second request with
+`ALREADY_PRINTED`. Restarting the kiosk clears it — the same restart that
+clears the printer's own idea of what was printed.
+
+The client points at this server with:
+
+```dotenv
+PRINT_API_BASE_URL=http://<ip-kiosk>:8081
+PRINT_API_KEY=print-secret
+```
+
+`/healthz` answers `db: "ok"` unconditionally. The field means "no database
+dependency", which is what the client's readiness check needs to see.
 
 ### Testing without a printer
 
@@ -366,6 +437,7 @@ with `tt.Advance`.
 | `card.go` | card data mapping, date/time/age/RM/guarantee formatting |
 | `render.go` | 1-bit card layout, embedded fonts, boxes/rules/scissors |
 | `raster.go` | ESC/POS `GS v 0` encoder and two-sheet job |
+| `printserver.go` | print API served to `simpus-antrian-client`: render + print, no database |
 | `preview.go` | `preview` command: PNG output without a printer |
 | `pdf.go` | minimal paper-width PDF writer for print testing |
 | `log.go` | daily log `log/kiosk-YYYY-MM-DD.log` |
