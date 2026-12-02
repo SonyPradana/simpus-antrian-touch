@@ -87,7 +87,6 @@ type statusResult struct {
 	Printer        string `json:"printer"`
 	BirthDateValid bool   `json:"tgl_lahir_valid"`
 }
-
 type printError struct {
 	Status  int
 	Code    string
@@ -219,16 +218,23 @@ func (s *printServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	printed := s.printed[code]
+	q := s.lastQueue[code]
 	s.mu.Unlock()
+
+	// An unknown code is a 404, not a fake "menunggu": the registry only
+	// holds what this kiosk printed since its last start, so anything else
+	// was never seen here. Same shape as the old terminal.
+	if q == nil && !printed {
+		s.writeError(w, printErr(http.StatusNotFound, "QUEUE_NOT_FOUND",
+			"queue %s was not printed by this kiosk today", code))
+		return
+	}
 
 	printerState := "menunggu"
 	if printed {
 		printerState = "tercetak"
 	}
 	birthValid := false
-	s.mu.Lock()
-	q := s.lastQueue[code]
-	s.mu.Unlock()
 	if q != nil && q.Patient != nil {
 		birthValid = strings.TrimSpace(q.Patient.TanggalLahir) != ""
 	}
