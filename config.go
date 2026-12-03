@@ -35,6 +35,10 @@ type Config struct {
 	// printing is off: the number still shows on screen and nothing is
 	// printed.
 	Print PrintConfig `json:"print"`
+	// PrintServer exposes the print API to other apps on the network, the way
+	// simpus-antrian-terminal used to. Empty addr means the server is off:
+	// the kiosk then only prints its own cards.
+	PrintServer PrintServerConfig `json:"print_server"`
 	// Printer is the pre-0.4 configuration. It is read as a fallback so an
 	// existing config.json keeps printing after an update.
 	Printer PrinterConfig `json:"printer"`
@@ -68,6 +72,17 @@ type PrinterConfig struct {
 	Name   string `json:"name"`
 	Width  int    `json:"width"`
 	Copies int    `json:"copies"`
+}
+
+// PrintServerConfig is the print API served to other apps, replacing
+// simpus-antrian-terminal. Addr follows the same convention as printer_name:
+// empty is off, so there is no second switch to fall out of step.
+type PrintServerConfig struct {
+	// Addr is the listen address, for example `:8081`. Empty means off.
+	Addr string `json:"addr"`
+	// APIKey is the secret clients send as X-API-Key. Required when addr is
+	// set; an empty key makes every request answer 401.
+	APIKey string `json:"api_key"`
 }
 
 // printWidthDots normalises the printable width. It is clamped to the
@@ -188,6 +203,8 @@ func (c *Config) normalize() {
 
 	c.Print.PrinterName = strings.TrimSpace(c.Print.PrinterName)
 	c.Print.Faskes = strings.TrimSpace(c.Print.Faskes)
+	c.PrintServer.Addr = strings.TrimSpace(c.PrintServer.Addr)
+	c.PrintServer.APIKey = strings.TrimSpace(c.PrintServer.APIKey)
 	if c.Print.WidthDots == 0 {
 		c.Print.WidthDots = 384
 	}
@@ -222,4 +239,17 @@ func (c *Config) validate() error {
 		return errors.New("poscheck_id kosong: isi config.json")
 	}
 	return nil
+}
+
+// printServerEnabled says whether the print API should be served. A set addr
+// with an empty api_key is refused here, not at request time: the operator
+// must not discover the missing key from a client's 401.
+func (c *Config) printServerEnabled() (string, error) {
+	if c == nil || c.PrintServer.Addr == "" {
+		return "", nil
+	}
+	if c.PrintServer.APIKey == "" {
+		return "", errors.New("print_server.api_key kosong: isi config.json atau kosongkan print_server.addr")
+	}
+	return c.PrintServer.Addr, nil
 }

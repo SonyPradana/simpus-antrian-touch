@@ -12,5 +12,9 @@
     "faskes": "",
     "width_dots": 384,
     "copies": 1
+  },
+  "print_server": {
+    "addr": "",
+    "api_key": ""
   }
 }
