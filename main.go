@@ -244,7 +244,7 @@ func (a *app) printerRow(c *ui.Context) {
 // logged, never as a modal: staff testing a printer should not have to dismiss
 // anything to get back to the queue.
 func (a *app) testPrint() {
-	job := encodeCardJob(sampleCard(a.cfg, a.now), a.renderOptions())
+	job := encodeCardJob(sampleCard(a.cfg, a.now), a.renderOptions(), a.cfg.cardJobOptions())
 	a.printNote = "Mengirim ke " + a.prn.String() + "..."
 	a.async(func() func() {
 		err := a.prn.Print(job, 1)
@@ -503,7 +503,7 @@ func (a *app) printTicket(res *QueueResult) {
 		return
 	}
 	card := cardFromQueue(res, a.cfg, a.now)
-	job := encodeCardJob(card, a.renderOptions())
+	job := encodeCardJob(card, a.renderOptions(), a.cfg.cardJobOptions())
 	copies := a.cfg.Print.printCopies()
 
 	// Printing runs off the UI thread: a slow or unreachable printer must not

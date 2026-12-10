@@ -9,9 +9,13 @@
   "autostart": false,
   "print": {
     "printer_name": "",
+    "puskesmas": "",
     "faskes": "",
     "width_dots": 384,
-    "copies": 1
+    "copies": 1,
+    "feed_lines": 1,
+    "backfeed_dots": 0,
+    "cut_mode": "each"
   },
   "print_server": {
     "addr": "",

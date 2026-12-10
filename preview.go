@@ -17,7 +17,7 @@ func runPreview(args []string) error {
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	out := fs.String("out", "preview", "folder keluaran")
 	width := fs.Int("width", 384, "lebar cetak dalam dot")
-	faskes := fs.String("faskes", "Puskesmas Lerep", "nama faskes di header")
+	faskes := fs.String("faskes", "Puskesmas Lerep", "nama puskesmas di header")
 	lokasi := fs.String("lokasi", "Puskesmas Induk", "nilai baris LOKASI")
 	variant := fs.String("variant", "all", "detail, compact, atau all")
 	if err := fs.Parse(args); err != nil {
@@ -63,7 +63,7 @@ func runPreview(args []string) error {
 			return err
 		}
 
-		sample := sampleCard(&Config{Print: PrintConfig{Faskes: *faskes}}, now)
+		sample := sampleCard(&Config{Print: PrintConfig{Puskesmas: *faskes}}, now)
 		sample.Location = *lokasi
 		sample.Variant = variantDetail
 		if err := writePreviewSet(*out, "kartu-detail-contoh", sample,
@@ -90,7 +90,8 @@ func previewCard(faskes, lokasi string, now time.Time) cardData {
 		BirthDate:   "12 Mei 1948",
 		Age:         "78 tahun",
 		NoRM:        "00-12-345",
-		Guarantor:   "BPJS",
+		Alamat:      "Dusun Keji RT 02 RW 03, Desa Keji",
+		Guarantor:   "BPJS NON PBI FASKES LUAR",
 		Waiting:     12,
 		PrintedAt:   now,
 		Variant:     variantDetail,

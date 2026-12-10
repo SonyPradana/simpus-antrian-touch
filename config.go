@@ -57,13 +57,29 @@ type PrintConfig struct {
 	// Empty means printing is off, which is the default.
 	// `Get-Printer | Select-Object Name` lists the candidates.
 	PrinterName string `json:"printer_name"`
-	// Faskes is an optional deployment override for the name at the top of
-	// the card. Empty uses the server's BPJS faskes name, then its location.
+	// Puskesmas is the local puskesmas name printed at the top of every
+	// card. It is deployment data, never the BPJS provider name.
+	Puskesmas string `json:"puskesmas"`
+	// Faskes is the legacy name for Puskesmas, kept so an existing
+	// config.json keeps its header after an update.
 	Faskes string `json:"faskes"`
 	// WidthDots is the printable width in dots. Default 384 (58 mm, 203 dpi).
 	WidthDots int `json:"width_dots"`
 	// Copies is how many two-sheet sets are printed. Default 1.
 	Copies int `json:"copies"`
+	// FeedLines is how many lines of paper are fed before each cut. Default
+	// 1. Increase it to 2–4 when the cutter clips the printed content; the
+	// feed is the blank space above the cut.
+	FeedLines int `json:"feed_lines"`
+	// BackfeedDots reverses the paper before a sheet so the leading edge
+	// sits closer to the print head, reducing the blank at the top. Default
+	// 0 = off. Only enable it on printers that support reverse feed; start
+	// at 32 and step up gradually.
+	BackfeedDots int `json:"backfeed_dots"`
+	// CutMode is "each" (default) to cut after every sheet, or "end" to cut
+	// once after the staff sheet. "end" removes one hardware margin but the
+	// patient sheet must be torn off by hand.
+	CutMode string `json:"cut_mode"`
 }
 
 // PrinterConfig is the old receipt printer configuration, kept only so an
@@ -103,13 +119,62 @@ func (p *PrintConfig) printCopies() int {
 	return p.Copies
 }
 
-// printFaskes returns the optional deployment override. An empty value is
-// intentional: cardFromQueue then uses the server-provided name.
-func (c *Config) printFaskes() string {
+// printPuskesmas returns the local name at the top of the card. The legacy
+// faskes field is still read, but server data is never used: the BPJS provider
+// name (`bpjs.nama_provider`) is a different thing and must not become the
+// puskesmas header.
+func (c *Config) printPuskesmas() string {
 	if c == nil {
 		return ""
 	}
+	if name := strings.TrimSpace(c.Print.Puskesmas); name != "" {
+		return name
+	}
 	return strings.TrimSpace(c.Print.Faskes)
+}
+
+// printFeedLines is the number of blank lines before each cut. The minimum is
+// 1: 0 would let the cutter slice through the last printed row on printers
+// that do not feed to the cutting position themselves.
+func (p *PrintConfig) printFeedLines() int {
+	if p == nil || p.FeedLines < 1 {
+		return 1
+	}
+	if p.FeedLines > 8 {
+		return 8
+	}
+	return p.FeedLines
+}
+
+// printBackfeedDots is sent as ESC K n, the reverse-feed command supported by
+// many 58 mm printers. 0 disables it, and 48 dots (about 6 mm) is the useful
+// ceiling; beyond that the paper can leave the guide.
+func (p *PrintConfig) printBackfeedDots() int {
+	if p == nil || p.BackfeedDots < 0 {
+		return 0
+	}
+	if p.BackfeedDots > 48 {
+		return 48
+	}
+	return p.BackfeedDots
+}
+
+// printCutAtEnd reports whether the job cuts once after the staff sheet
+// instead of after every sheet.
+func (p *PrintConfig) printCutAtEnd() bool {
+	return p != nil && strings.EqualFold(strings.TrimSpace(p.CutMode), "end")
+}
+
+// cardJobOptions collects everything encodeCardJob needs beyond the bitmap.
+func (c *Config) cardJobOptions() cardJobOptions {
+	if c == nil {
+		return cardJobOptions{FeedLines: 1}
+	}
+	return cardJobOptions{
+		FeedLines:    c.Print.printFeedLines(),
+		BackfeedDots: c.Print.printBackfeedDots(),
+		CutAtEnd:     c.Print.printCutAtEnd(),
+	}
 }
 
 const (
@@ -202,7 +267,24 @@ func (c *Config) normalize() {
 	c.PetugasID = strings.TrimSpace(c.PetugasID)
 
 	c.Print.PrinterName = strings.TrimSpace(c.Print.PrinterName)
+	c.Print.Puskesmas = strings.TrimSpace(c.Print.Puskesmas)
 	c.Print.Faskes = strings.TrimSpace(c.Print.Faskes)
+	c.Print.CutMode = strings.ToLower(strings.TrimSpace(c.Print.CutMode))
+	if c.Print.CutMode != "end" {
+		c.Print.CutMode = "each"
+	}
+	if c.Print.FeedLines < 1 {
+		c.Print.FeedLines = 1
+	}
+	if c.Print.FeedLines > 8 {
+		c.Print.FeedLines = 8
+	}
+	if c.Print.BackfeedDots < 0 {
+		c.Print.BackfeedDots = 0
+	}
+	if c.Print.BackfeedDots > 48 {
+		c.Print.BackfeedDots = 48
+	}
 	c.PrintServer.Addr = strings.TrimSpace(c.PrintServer.Addr)
 	c.PrintServer.APIKey = strings.TrimSpace(c.PrintServer.APIKey)
 	if c.Print.WidthDots == 0 {

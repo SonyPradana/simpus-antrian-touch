@@ -188,6 +188,12 @@ const (
 	markerHeight    = 52
 	numberBoxHeight = 124
 	dataBandHeight  = 40
+
+	// The detail card is denser: it carries more data and must not become a
+	// second sheet of paper. The compact card keeps its original spacing.
+	detailMarkerHeight    = 40
+	detailNumberBoxHeight = 116
+	detailDataBandHeight  = 30
 )
 
 // renderedCard is a 1-bit bitmap plus the text that was drawn, in order. The
@@ -313,75 +319,11 @@ func (r *renderer) dotted(x, y, w, thickness int) {
 	}
 }
 
-func (r *renderer) line(x0, y0, x1, y1, thickness int) {
-	dx := iabs(x1 - x0)
-	sx := -1
-	if x0 < x1 {
-		sx = 1
-	}
-	dy := -iabs(y1 - y0)
-	sy := -1
-	if y0 < y1 {
-		sy = 1
-	}
-	err := dx + dy
-	for {
-		r.fill(x0-thickness/2, y0-thickness/2, thickness, thickness, black)
-		if x0 == x1 && y0 == y1 {
-			break
-		}
-		e2 := 2 * err
-		if e2 >= dy {
-			err += dy
-			x0 += sx
-		}
-		if e2 <= dx {
-			err += dx
-			y0 += sy
-		}
-	}
-}
-
-func (r *renderer) ring(cx, cy, radius, thickness int) {
-	inner := radius - thickness
-	if inner < 0 {
-		inner = 0
-	}
-	for y := -radius; y <= radius; y++ {
-		for x := -radius; x <= radius; x++ {
-			d2 := x*x + y*y
-			if d2 >= inner*inner && d2 <= radius*radius {
-				r.set(cx+x, cy+y)
-			}
-		}
-	}
-}
-
-func (r *renderer) scissors(x, y int) {
-	r.line(x+2, y+3, x+18, y+12, 2)
-	r.line(x+2, y+12, x+18, y+3, 2)
-	r.ring(x+6, y+17, 4, 2)
-	r.ring(x+15, y+17, 4, 2)
-}
-
 func (r *renderer) cutLine(y int) {
-	r.scissors(r.x0, y-10)
-	start := r.x0 + 28
-	end := r.x0 + r.contentW
-	for x := start; x < end; x += 14 {
-		seg := 8
-		if x+seg > end {
-			seg = end - x
-		}
-		r.fill(x, y, seg, 3, black)
-	}
-}
-
-func iabs(v int) int {
-	if v < 0 {
-		return -v
-	}
-	return v
+	// A thin dashed guide, not the old scissors icon: the icon needed about
+	// 30 dots of height and pushed the bottom margin down for no information
+	// the staff did not already have.
+	r.dotted(r.x0, y, r.contentW, 2)
 }
 
 // layout walks down the card, one block at a time. The cursor is the top of
@@ -389,13 +331,48 @@ func iabs(v int) int {
 type layout struct {
 	r *renderer
 	y int
+	// detail switches on the denser spacing and smaller blocks used by the
+	// patient-data card. Compact cards keep the original measurements.
+	detail bool
+}
+
+// gap is the blank after an info row and the height of its dotted rule.
+// Compact keeps 8 + 2; detail uses 6 + 1 so the extra address row does not
+// make the card taller than the old one.
+func (l *layout) rowGap() int {
+	if l.detail {
+		return 5
+	}
+	return 8
+}
+
+func (l *layout) dottedHeight() int {
+	if l.detail {
+		return 1
+	}
+	return 2
+}
+
+func (l *layout) markerHeight() int {
+	if l.detail {
+		return detailMarkerHeight
+	}
+	return markerHeight
+}
+
+func (l *layout) numberBoxHeight() int {
+	if l.detail {
+		return detailNumberBoxHeight
+	}
+	return numberBoxHeight
 }
 
 func (l *layout) gap(n int) { l.y += n }
 
 func (l *layout) marker(text string) {
 	r := l.r
-	r.strokeRect(r.x0, l.y, r.contentW, markerHeight, 3)
+	h := l.markerHeight()
+	r.strokeRect(r.x0, l.y, r.contentW, h, 3)
 	size, spacing := 24, 8
 	for size > 20 && measureText(text, fontPlexBold, size, spacing) > r.contentW-2*16 {
 		if spacing > 2 {
@@ -405,9 +382,9 @@ func (l *layout) marker(text string) {
 		}
 	}
 	s, size := fitText(text, fontPlexBold, size, 20, spacing, r.contentW-2*16)
-	baseline := l.y + (markerHeight+ascent(fontPlexBold, size)-descent(fontPlexBold, size))/2
+	baseline := l.y + (h+ascent(fontPlexBold, size)-descent(fontPlexBold, size))/2
 	r.textCentered(baseline, s, fontPlexBold, size, spacing, false)
-	l.y += markerHeight
+	l.y += h
 }
 
 func (l *layout) faskes(text string) {
@@ -434,12 +411,13 @@ func (l *layout) centeredLabel(text string) {
 
 func (l *layout) numberBox(code string) {
 	r := l.r
-	r.strokeRect(r.x0, l.y, r.contentW, numberBoxHeight, 4)
+	h := l.numberBoxHeight()
+	r.strokeRect(r.x0, l.y, r.contentW, h, 4)
 	maxW := r.contentW - 2*12 - 2*4
 	s, size := fitText(code, fontArchivo, 112, 48, 0, maxW)
-	baseline := l.y + (numberBoxHeight+ascent(fontArchivo, size)-descent(fontArchivo, size))/2
+	baseline := l.y + (h+ascent(fontArchivo, size)-descent(fontArchivo, size))/2
 	r.textCentered(baseline, s, fontArchivo, size, 0, false)
-	l.y += numberBoxHeight
+	l.y += h
 }
 
 func (l *layout) infoRow(label, value string, valueSize int) {
@@ -455,9 +433,9 @@ func (l *layout) infoRow(label, value string, valueSize int) {
 	r.text(r.x0, baseline, strings.ToUpper(label), fontPlex, labelSize, 1, false)
 	r.text(r.x0+labelColumn, baseline, s, fontPlexBold, size, 0, false)
 	h := max(lineHeight(fontPlex, labelSize), lineHeight(fontPlexBold, size))
-	l.y = top + h + 8
-	r.dotted(r.x0, l.y, r.contentW, 2)
-	l.y += 2
+	l.y = top + h + l.rowGap()
+	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
+	l.y += l.dottedHeight()
 }
 
 func (l *layout) twoColRow(l1, v1, l2, v2 string) {
@@ -480,106 +458,72 @@ func (l *layout) twoColRow(l1, v1, l2, v2 string) {
 	}
 	h := lineHeight(fontPlex, labelSize) + 4 +
 		max(lineHeight(fontPlexBold, size1), lineHeight(fontPlexBold, size2))
-	l.y = top + h + 8
-	r.dotted(r.x0, l.y, r.contentW, 2)
-	l.y += 2
+	l.y = top + h + l.rowGap()
+	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
+	l.y += l.dottedHeight()
 }
 
 func (l *layout) stackedField(label, value string, baseSize int) {
 	r := l.r
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
 	top := l.y
 	labelSize := 20
 	r.text(r.x0, top+ascent(fontPlex, labelSize), label, fontPlex, labelSize, 1, false)
-	y := top + lineHeight(fontPlex, labelSize) + 4
+	labelGap := 4
+	if l.detail {
+		labelGap = 3
+	}
+	y := top + lineHeight(fontPlex, labelSize) + labelGap
 
-	value = strings.TrimSpace(value)
 	size := baseSize
 	var lines []string
-	if value != "" {
-		for size = baseSize; size >= 20; size-- {
-			lines = wrapText(value, fontPlexBold, size, 0, r.contentW)
-			if len(lines) <= 2 {
-				break
-			}
+	for size = baseSize; size >= 20; size-- {
+		lines = wrapText(value, fontPlexBold, size, 0, r.contentW)
+		if len(lines) <= 2 {
+			break
 		}
-		if size < 20 {
-			size = 20
-			lines = wrapText(value, fontPlexBold, size, 0, r.contentW)
-		}
-		if len(lines) > 2 {
-			lines = lines[:2]
-		}
-		for i := range lines {
-			lines[i], _ = fitText(lines[i], fontPlexBold, size, 20, 0, r.contentW)
-		}
+	}
+	if size < 20 {
+		size = 20
+		lines = wrapText(value, fontPlexBold, size, 0, r.contentW)
+	}
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	for i := range lines {
+		lines[i], _ = fitText(lines[i], fontPlexBold, size, 20, 0, r.contentW)
+	}
+	lineGap := 2
+	if l.detail {
+		lineGap = 1
 	}
 	for _, line := range lines {
 		r.text(r.x0, y+ascent(fontPlexBold, size), line, fontPlexBold, size, 0, false)
-		y += lineHeight(fontPlexBold, size) + 2
+		y += lineHeight(fontPlexBold, size) + lineGap
 	}
-	if len(lines) == 0 {
-		y += lineHeight(fontPlexBold, size)
+	bottom := 4
+	if l.detail {
+		bottom = 3
 	}
-	l.y = y + 4
-	r.dotted(r.x0, l.y, r.contentW, 2)
-	l.y += 2
-}
-
-func (l *layout) guaranteeRow(rm, guarantor string) {
-	r := l.r
-	top := l.y
-	colW := (r.contentW - twoColumnGap) / 2
-	labelSize := 20
-	labelBaseline := top + ascent(fontPlex, labelSize)
-	r.text(r.x0, labelBaseline, "NO. RM", fontPlex, labelSize, 1, false)
-	r.text(r.x0+colW+twoColumnGap, labelBaseline, "JAMINAN", fontPlex, labelSize, 1, false)
-
-	vTop := top + lineHeight(fontPlex, labelSize) + 4
-	valueH := lineHeight(fontPlexBold, 26)
-	s, size := fitText(rm, fontPlexBold, 26, 20, 0, colW)
-	if s != "" {
-		r.text(r.x0, vTop+ascent(fontPlexBold, size), s, fontPlexBold, size, 0, false)
-	}
-
-	x := r.x0 + colW + twoColumnGap
-	h := valueH
-	switch guarantor {
-	case "BPJS":
-		l.invertedLabel(x, vTop, "BPJS", 26)
-		h = max(h, valueH+8)
-	case "BPJS (nonaktif)":
-		l.invertedLabel(x, vTop, "BPJS", 26)
-		noteY := vTop + valueH + 8 + 2
-		r.text(x, noteY+ascent(fontPlex, 20), "nonaktif", fontPlex, 20, 0, false)
-		h = valueH + 8 + 2 + lineHeight(fontPlex, 20)
-	default:
-		s, size := fitText(guarantor, fontPlexBold, 26, 20, 0, colW)
-		if s != "" {
-			r.text(x, vTop+ascent(fontPlexBold, size), s, fontPlexBold, size, 0, false)
-		}
-	}
-
-	l.y = vTop + h + 8
-	r.dotted(r.x0, l.y, r.contentW, 2)
-	l.y += 2
-}
-
-func (l *layout) invertedLabel(x, yTop int, text string, size int) {
-	r := l.r
-	w := measureText(text, fontPlexBold, size, 0)
-	padX, padY := 6, 4
-	h := lineHeight(fontPlexBold, size) + 2*padY
-	r.fill(x, yTop, w+2*padX, h, black)
-	r.text(x+padX, yTop+padY+ascent(fontPlexBold, size), text, fontPlexBold, size, 0, true)
+	l.y = y + bottom
+	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
+	l.y += l.dottedHeight()
 }
 
 func (l *layout) band(text string, size int) {
 	r := l.r
-	r.fill(r.x0, l.y, r.contentW, dataBandHeight, black)
+	h := dataBandHeight
+	if l.detail {
+		h = detailDataBandHeight
+	}
+	r.fill(r.x0, l.y, r.contentW, h, black)
 	s, size := fitText(text, fontPlexBold, size, 20, 4, r.contentW-16)
-	baseline := l.y + (dataBandHeight+ascent(fontPlexBold, size)-descent(fontPlexBold, size))/2
+	baseline := l.y + (h+ascent(fontPlexBold, size)-descent(fontPlexBold, size))/2
 	r.textCentered(baseline, s, fontPlexBold, size, 4, true)
-	l.y += dataBandHeight
+	l.y += h
 }
 
 func (l *layout) bandLines(lines []string, size int) {
@@ -606,14 +550,18 @@ func (l *layout) centeredLine(text string, size int) {
 
 func (l *layout) footer(waiting int, patient bool) {
 	r := l.r
-	h := lineHeight(fontPlexBold, 22) + 6 + lineHeight(fontPlex, 20) + 12
+	titleSize, noteSize, noteGap, after := 22, 20, 6, 12
+	if l.detail {
+		titleSize, noteSize, noteGap, after = 20, 18, 4, 6
+	}
+	h := lineHeight(fontPlexBold, titleSize) + noteGap + lineHeight(fontPlex, noteSize) + after
 	if patient {
 		line := fmt.Sprintf("Di depan Anda: %d antrian", waiting)
-		s, size := fitText(line, fontPlexBold, 22, 20, 0, r.contentW)
+		s, size := fitText(line, fontPlexBold, titleSize, 20, 0, r.contentW)
 		r.textCentered(l.y+ascent(fontPlexBold, size), s, fontPlexBold, size, 0, false)
 		note := "Mohon tunggu sampai dipanggil"
-		s2, size2 := fitText(note, fontPlex, 20, 20, 0, r.contentW)
-		r.textCentered(l.y+lineHeight(fontPlexBold, 22)+6+ascent(fontPlex, size2),
+		s2, size2 := fitText(note, fontPlex, noteSize, 20, 0, r.contentW)
+		r.textCentered(l.y+lineHeight(fontPlexBold, titleSize)+noteGap+ascent(fontPlex, size2),
 			s2, fontPlex, size2, 0, false)
 	}
 	l.y += h
@@ -626,7 +574,6 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		opts.WidthDots = 384
 	}
 	r := newRenderer(opts.WidthDots)
-	l := &layout{r: r, y: 12}
 
 	variant := c.Variant
 	if c.Blank || strings.TrimSpace(c.PatientName) == "" {
@@ -634,6 +581,11 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		// the patient-data block, even if a caller forces detail for preview.
 		variant = variantCompact
 	}
+	detail := variant == variantDetail
+
+	// Top and bottom padding are shared: the user sees the same physical
+	// margin on both cards. Detail-specific spacing starts below.
+	l := &layout{r: r, y: 8, detail: detail}
 
 	marker := "UNTUK PASIEN"
 	if sheet == sheetStaff {
@@ -643,13 +595,29 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		marker = "CONTOH - TES CETAK"
 	}
 	l.marker(marker)
-	l.gap(20)
+	markerGap := 20
+	if detail {
+		markerGap = 8
+	}
+	l.gap(markerGap)
 	l.faskes(c.Faskes)
-	l.gap(18)
+	faskesGap := 18
+	if detail {
+		faskesGap = 8
+	}
+	l.gap(faskesGap)
 	l.centeredLabel("NOMOR ANTRIAN")
-	l.gap(8)
+	labelGap := 8
+	if detail {
+		labelGap = 4
+	}
+	l.gap(labelGap)
 	l.numberBox(c.Code)
-	l.gap(18)
+	numberGap := 18
+	if detail {
+		numberGap = 8
+	}
+	l.gap(numberGap)
 
 	if c.DryRun {
 		l.bandLines([]string{"MODE UJI", "TIDAK TERSIMPAN DI SIMPUS"}, 20)
@@ -668,25 +636,31 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 	l.infoRow("DOKTER", c.Doctor, 26)
 	l.infoRow("LOKASI", c.Location, 26)
 	clock := c.Time
-	if variant == variantDetail {
+	if detail {
 		clock = c.TimeDetail
 	}
 	l.twoColRow("TANGGAL", c.Date, "JAM", clock)
 
-	if variant == variantDetail {
-		l.gap(16)
+	if detail {
+		l.gap(8)
 		l.band("DATA PASIEN", 22)
-		l.gap(12)
+		l.gap(6)
 		l.stackedField("NAMA", c.PatientName, 30)
+		l.stackedField("ALAMAT", c.Alamat, 23)
 		l.twoColRow("TGL. LAHIR", c.BirthDate, "USIA", c.Age)
-		l.guaranteeRow(c.NoRM, c.Guarantor)
+		l.infoRow("NO. RM", c.NoRM, 24)
+		l.infoRow("JAMINAN", c.Guarantor, 24)
 	}
 
-	l.gap(12)
+	footerGap := 12
+	if detail {
+		footerGap = 6
+	}
+	l.gap(footerGap)
 	l.footer(c.Waiting, sheet == sheetPatient)
-	l.gap(12)
+	l.gap(6)
 	r.cutLine(l.y)
-	l.y += 12
+	l.y += 8
 
 	return renderedCard{Image: r.crop(l.y), Texts: r.texts}
 }

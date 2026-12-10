@@ -51,9 +51,13 @@ Copy-Item config.example.json config.json
 | `dry_run` | `true` = the server computes the number without writing to the database. The example file ships with `true` so a fresh install never writes; set it to `false` once the kiosk is ready to issue real queue numbers |
 | `windowed` | `true` = a normal window that can be closed. Development only |
 | `print.printer_name` | exact Windows printer name. Empty = printing off, which is the default |
-| `print.faskes` | optional deployment override for the name at the top of the card. Empty uses the server's BPJS faskes name, then its location; the last resort is `PUSKESMAS` |
+| `print.puskesmas` | local puskesmas name printed at the top of every card, for example `UPTD PUSKESMAS LEREP`. Server data is never used here |
+| `print.faskes` | legacy name for `print.puskesmas`, kept so an older `config.json` keeps its header |
 | `print.width_dots` | printable width in dots: `384` for 58 mm paper at 203 dpi. Default 384 |
 | `print.copies` | number of two-sheet sets. Default 1 |
+| `print.feed_lines` | blank lines fed before each cut, 1–8. Default 1. Raise it when the cutter clips the last printed row |
+| `print.backfeed_dots` | reverse-feed dots before a sheet, 0–48. Default 0 (off). Only for printers that support reverse feed |
+| `print.cut_mode` | `each` (default) cuts after every sheet; `end` cuts once after the staff sheet |
 | `print_server.addr` | listen address of the print API, for example `:8081`. Empty = print server off, which is the default |
 | `print_server.api_key` | secret clients send as `X-API-Key`. Required when `addr` is set; an empty key refuses to start the server |
 | `autostart` | `true` = the kiosk adds itself to the Windows Run key so it opens after a reboot. Default `false` |
@@ -122,9 +126,13 @@ sheet, a cut, the staff sheet, a cut.
 ```json
 "print": {
   "printer_name": "EPSON TM-T82 Receipt",
+  "puskesmas": "UPTD PUSKESMAS LEREP",
   "faskes": "",
   "width_dots": 384,
-  "copies": 1
+  "copies": 1,
+  "feed_lines": 1,
+  "backfeed_dots": 0,
+  "cut_mode": "each"
 }
 ```
 
@@ -144,21 +152,48 @@ The layout is chosen automatically from the queue response, not from a config
 switch:
 
 - **detail**: an existing patient with a name. It keeps the DATA PASIEN block
-  with name, birth date, age, RM number and guarantee, and prints the time
-  down to the second (`08.14.32`).
+  with name, address, birth date, age, RM number and guarantee, and prints the
+  time down to the second (`08.14.32`).
 - **compact**: a new patient, a blank queue, a fallback without patient data,
   or an incomplete result. It stops before DATA PASIEN and prints only the
   queue details and time to the minute (`08.14`). There is no blank patient
   form on the card; identity is completed at the counter.
 
-The top header uses `print.faskes` when set, then the server's BPJS provider
-name (`bpjs.nama_provider`), then the server's location (`lokasi`), and finally
-`PUSKESMAS`. The margins are kept tight: 12 dots at the top and 12 dots after
-the cut line, so each sheet uses less paper without moving the cutter.
+Each field on the card comes from one place:
 
-`SERVER_PROMPT.md` contains the follow-up request for
-`simpus-antrian-server`: keep the faskes name non-empty at registration and
-keep `waktu` at second precision.
+| Row | Source |
+|---|---|
+| header | `print.puskesmas`, then the legacy `print.faskes`, then `PUSKESMAS` |
+| `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id` |
+| `ALAMAT` | `patient.alamat`, the domicile address in SIMPUS (detail card only) |
+| `JAMINAN` | `patient.jenis_pasien` as written in SIMPUS, for example `BPJS NON PBI FASKES LUAR`; then `bpjs.jenis_peserta`; then `BPJS`/`UMUM`. An inactive BPJS card adds `(NONAKTIF)` |
+
+The header is local deployment data. `bpjs.nama_provider` is the faskes that
+issued the BPJS card, not this puskesmas, so it is never used as the header.
+
+## Paper margins
+
+Two different margins are in play, and only one of them belongs to the app:
+
+- **Top blank after a cut** is the physical distance from the print head to the
+  cutter blade, usually 10–20 mm. No layout change removes it. Options:
+  set the printer's own "top margin / pre-feed before next print" setting, or
+  enable `print.backfeed_dots` (reverse feed) on a printer that supports it.
+  Start at `32` and step up; `48` is the useful ceiling.
+- **Bottom blank before a cut** is what the app feeds. The old build fed four
+  lines (about 15 mm); `print.feed_lines` now defaults to `1`. Raise it to 2–4
+  only if the cutter starts slicing the last printed row.
+
+`print.cut_mode: "end"` cuts once after the staff sheet instead of twice. That
+removes the top margin of the second sheet and saves one feed, at the cost of
+tearing the two sheets apart by hand.
+
+`SERVER_PROMPT.md` used to hold a follow-up request for `simpus-antrian-server`.
+That request is now answered by the server itself: `patient.alamat`,
+`patient.jenis_pasien`, and `lokasi` are already in the queue response. The one
+remaining gap is `simpus-antrian-client`, whose `buildPrintQueue` drops
+`jenis_pasien`; until that ships, cards printed through the web client fall back
+to `bpjs.jenis_peserta`.
 
 Install the printer in Windows first, the way the vendor instructs, then copy
 its name exactly — a typo is the most common failure:
@@ -272,8 +307,8 @@ the real width. PNG files are 440 px wide including the 28-dot design margins
 and are the easiest way to review spacing.
 
 `preview` flags: `-variant detail|compact|all`, `-width`, `-faskes`, `-lokasi`.
-The flag only forces a layout for review; the kiosk chooses the layout
-automatically.
+`-faskes` sets the header name, same as `print.puskesmas`. The flag only forces
+a layout for review; the kiosk chooses the layout automatically.
 `preview/` is generated output; do not commit it.
 
 No printer on the dev PC? Any installed printer proves the plumbing, and

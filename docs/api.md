@@ -50,6 +50,21 @@ Request:
 `kode` follows `queue.antrian.kode` when both are present. Unknown fields are
 rejected with `400 INVALID_REQUEST`.
 
+The card reads these queue fields, so a relay must forward them:
+
+| Field | Used for |
+|---|---|
+| `patient.nama`, `patient.no_rm`, `patient.tanggal_lahir` | DATA PASIEN block |
+| `patient.alamat` | `ALAMAT` row on the detail card |
+| `patient.jenis_pasien` | `JAMINAN` row, printed as written in SIMPUS |
+| `bpjs.aktif`, `bpjs.jenis_peserta` | `(NONAKTIF)` note and the fallback guarantee |
+| `antrian.*`, `poli.nama`, `dokter.nama_dokter` | queue number, room, doctor, clock |
+| `lokasi` | `LOKASI` row (`poschecks.nama`) |
+
+The puskesmas name at the top of the card is **not** part of this payload; it
+comes from the kiosk's `print.puskesmas`. `bpjs.nama_provider` is the BPJS
+faskes and is deliberately not printed.
+
 Response `200 OK`:
 
 ```json
