@@ -80,6 +80,10 @@ type PrintConfig struct {
 	// once after the staff sheet. "end" removes one hardware margin but the
 	// patient sheet must be torn off by hand.
 	CutMode string `json:"cut_mode"`
+	// ShowLokasi prints the LOKASI row (the poscheck name). Default false:
+	// staff asked for a card without it, but the row is kept in the data and
+	// can be switched back on from config.json without a rebuild.
+	ShowLokasi bool `json:"show_lokasi"`
 }
 
 // PrinterConfig is the old receipt printer configuration, kept only so an
@@ -147,14 +151,15 @@ func (p *PrintConfig) printFeedLines() int {
 }
 
 // printBackfeedDots is sent as ESC K n, the reverse-feed command supported by
-// many 58 mm printers. 0 disables it, and 48 dots (about 6 mm) is the useful
-// ceiling; beyond that the paper can leave the guide.
+// many thermal printers, including the POS-80 family. 0 disables it. The
+// ceiling is a whole byte (255 dots) because the head-to-cutter gap differs by
+// model: 10.5 mm is about 85 dots, and the old 48-dot cap could not reach it.
 func (p *PrintConfig) printBackfeedDots() int {
 	if p == nil || p.BackfeedDots < 0 {
 		return 0
 	}
-	if p.BackfeedDots > 48 {
-		return 48
+	if p.BackfeedDots > 255 {
+		return 255
 	}
 	return p.BackfeedDots
 }
@@ -282,8 +287,8 @@ func (c *Config) normalize() {
 	if c.Print.BackfeedDots < 0 {
 		c.Print.BackfeedDots = 0
 	}
-	if c.Print.BackfeedDots > 48 {
-		c.Print.BackfeedDots = 48
+	if c.Print.BackfeedDots > 255 {
+		c.Print.BackfeedDots = 255
 	}
 	c.PrintServer.Addr = strings.TrimSpace(c.PrintServer.Addr)
 	c.PrintServer.APIKey = strings.TrimSpace(c.PrintServer.APIKey)

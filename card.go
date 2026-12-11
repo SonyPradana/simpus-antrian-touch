@@ -41,6 +41,10 @@ type cardData struct {
 	// Alamat is the domicile address from patients.alamat. It is shown only
 	// on the detail card, never on the compact queue-only card.
 	Alamat string
+	// ShowLocation is print.show_lokasi. The location value is always mapped
+	// so the row can be switched back on, but it is only drawn when this is
+	// true. Default false.
+	ShowLocation bool
 	// Guarantor is the raw patient.jenis_pasien (for example "BPJS NON PBI
 	// FASKES LUAR"), with a NONAKTIF note when BPJS is inactive. It falls
 	// back to bpjs.jenis_peserta, then BPJS/UMUM.
@@ -86,6 +90,7 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 	// BPJS card, not this puskesmas.
 	if cfg != nil {
 		c.Faskes = cfg.printPuskesmas()
+		c.ShowLocation = cfg.Print.ShowLokasi
 	}
 	if c.Faskes == "" {
 		c.Faskes = "PUSKESMAS"
@@ -119,7 +124,7 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 // sampleCard is the card printed by the staff "Tes cetak" button. It uses
 // the same layout as a real card but is marked CONTOH on both sheets.
 func sampleCard(cfg *Config, now time.Time) cardData {
-	return cardData{
+	c := cardData{
 		Code:        "A017",
 		Faskes:      cfg.printPuskesmas(),
 		Room:        "Poli Umum",
@@ -131,7 +136,7 @@ func sampleCard(cfg *Config, now time.Time) cardData {
 		PatientName: "SUPARMAN WIJAYA",
 		BirthDate:   "12 Mei 1948",
 		Age:         "78 tahun",
-		NoRM:        "00-12-345",
+		NoRM:        "0012345",
 		Alamat:      "Dusun Keji RT 02 RW 03, Desa Keji",
 		Guarantor:   "BPJS NON PBI FASKES LUAR",
 		Waiting:     3,
@@ -139,6 +144,10 @@ func sampleCard(cfg *Config, now time.Time) cardData {
 		PrintedAt:   now,
 		Variant:     variantDetail,
 	}
+	if cfg != nil {
+		c.ShowLocation = cfg.Print.ShowLokasi
+	}
+	return c
 }
 
 // guaranteeOf prefers the raw patient type from SIMPUS, because that is what
@@ -287,23 +296,13 @@ func ageText(dob, queueDate string, now time.Time) string {
 	return fmt.Sprintf("%d tahun", years)
 }
 
-// formatRM groups a medical record number for reading: 2-2-rest, so
-// 000123 becomes 00-01-23 and 0012345 becomes 00-12-345.
+// formatRM keeps only the digits. Staff asked for the plain number on the
+// card: 0012345, not the old 00-12-345 grouping.
 func formatRM(s string) string {
-	digits := strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return r
 		}
 		return -1
 	}, s)
-	if digits == "" {
-		return ""
-	}
-	var parts []string
-	for len(digits) > 3 {
-		parts = append(parts, digits[:2])
-		digits = digits[2:]
-	}
-	parts = append(parts, digits)
-	return strings.Join(parts, "-")
 }

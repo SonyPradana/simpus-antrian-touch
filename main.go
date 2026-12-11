@@ -229,7 +229,11 @@ func (a *app) printerRow(c *ui.Context) {
 		return
 	}
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Printer: "+a.prn.String()).
+		header := "PUSKESMAS (isi print.puskesmas)"
+		if name := a.cfg.printPuskesmas(); name != "" {
+			header = name
+		}
+		ui.Text(c, "Printer: "+a.prn.String()+"  ·  Header: "+header).
 			FontSize(18).TextColor(c.Theme().TextMuted).Grow(1)
 		if ui.Button(c.Key("staff-print-test"), "Tes cetak").FontSize(18).Height(56).Clicked() {
 			a.testPrint()
@@ -593,6 +597,20 @@ func main() {
 	lg := NewLogger(filepath.Join(exeDir(), "log"))
 	defer lg.Close()
 	lg.Event("kiosk mulai config=%s mock=%t dry_run=%t server=%s", path, cfg.Mock, cfg.DryRun, cfg.ServerURL)
+	// The effective card settings are logged because the exe folder wins over
+	// the working folder: when a header comes out as the PUSKESMAS fallback,
+	// this line names the config file and the value that was actually read.
+	header := cfg.printPuskesmas()
+	if header == "" {
+		header = "PUSKESMAS (default)"
+	}
+	cut := "each"
+	if cfg.Print.printCutAtEnd() {
+		cut = "end"
+	}
+	lg.Event("kartu: header=%q printer=%q lebar=%d feed=%d backfeed=%d potong=%s lokasi=%t",
+		header, cfg.Print.PrinterName, cfg.Print.printWidthDots(),
+		cfg.Print.printFeedLines(), cfg.Print.printBackfeedDots(), cut, cfg.Print.ShowLokasi)
 
 	var api apiClient = NewClient(cfg.ServerURL, cfg.APIKey)
 	if cfg.Mock {

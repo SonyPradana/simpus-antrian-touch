@@ -175,6 +175,43 @@ func wrapText(s string, kind fontKind, size, spacing, maxWidth int) []string {
 	return lines
 }
 
+// fitWrapped keeps a value on one line by shrinking down to minSize. Only when
+// it still does not fit at minSize does it wrap, and then no further than
+// maxLines. That keeps ordinary addresses on one line and reserves the second
+// line for genuinely long ones.
+func fitWrapped(s string, kind fontKind, size, minSize, spacing, maxWidth, maxLines int) ([]string, int) {
+	s = strings.TrimSpace(s)
+	if s == "" || maxWidth <= 0 {
+		return nil, size
+	}
+	if size < minSize {
+		size = minSize
+	}
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	for sz := size; sz >= minSize; sz-- {
+		if measureText(s, kind, sz, spacing) <= maxWidth {
+			return []string{s}, sz
+		}
+	}
+	lines := wrapText(s, kind, minSize, spacing, maxWidth)
+	truncated := len(lines) > maxLines
+	if truncated {
+		lines = lines[:maxLines]
+	}
+	for i := range lines {
+		lines[i], _ = fitText(lines[i], kind, minSize, minSize, spacing, maxWidth)
+	}
+	if truncated {
+		// Say that the rest was dropped, rather than ending mid-address with
+		// no sign that something is missing.
+		last := len(lines) - 1
+		lines[last], _ = fitText(lines[last]+"..", kind, minSize, minSize, spacing, maxWidth)
+	}
+	return lines, minSize
+}
+
 var (
 	black = color.Gray{Y: 0}
 	white = color.Gray{Y: 255}
@@ -194,6 +231,11 @@ const (
 	detailMarkerHeight    = 40
 	detailNumberBoxHeight = 116
 	detailDataBandHeight  = 30
+
+	// detailRightWidth is the NO. RM / USIA column. It is narrower than half
+	// the paper so a normal address stays on one line; both rows use the same
+	// width so NO. RM sits exactly above USIA.
+	detailRightWidth = 128
 )
 
 // renderedCard is a 1-bit bitmap plus the text that was drawn, in order. The
@@ -389,7 +431,7 @@ func (l *layout) marker(text string) {
 
 func (l *layout) faskes(text string) {
 	r := l.r
-	s := strings.ToUpper(strings.TrimSpace(text))
+	s := strings.TrimSpace(text)
 	if s == "" {
 		s = "PUSKESMAS"
 	}
@@ -439,25 +481,88 @@ func (l *layout) infoRow(label, value string, valueSize int) {
 }
 
 func (l *layout) twoColRow(l1, v1, l2, v2 string) {
+	rightW := (l.r.contentW - twoColumnGap) / 2
+	l.twoColRowWidths(l1, v1, l2, v2, rightW)
+}
+
+// twoColRowWidths is twoColRow with an explicit right column width. The
+// detail card uses a narrow right column so NO. RM and USIA line up, leaving
+// the address most of the paper.
+func (l *layout) twoColRowWidths(l1, v1, l2, v2 string, rightW int) {
 	r := l.r
 	top := l.y
-	colW := (r.contentW - twoColumnGap) / 2
+	if rightW < 80 {
+		rightW = 80
+	}
+	if rightW > r.contentW-twoColumnGap-80 {
+		rightW = r.contentW - twoColumnGap - 80
+	}
+	colW := r.contentW - rightW - twoColumnGap
+	rightX := r.x0 + r.contentW - rightW
 	labelSize := 20
 	labelBaseline := top + ascent(fontPlex, labelSize)
 	r.text(r.x0, labelBaseline, l1, fontPlex, labelSize, 1, false)
-	r.text(r.x0+colW+twoColumnGap, labelBaseline, l2, fontPlex, labelSize, 1, false)
+	r.text(rightX, labelBaseline, l2, fontPlex, labelSize, 1, false)
 
 	vTop := top + lineHeight(fontPlex, labelSize) + 4
 	s1, size1 := fitText(v1, fontPlexBold, 26, 20, 0, colW)
-	s2, size2 := fitText(v2, fontPlexBold, 26, 20, 0, colW)
+	s2, size2 := fitText(v2, fontPlexBold, 26, 20, 0, rightW)
 	if s1 != "" {
 		r.text(r.x0, vTop+ascent(fontPlexBold, size1), s1, fontPlexBold, size1, 0, false)
 	}
 	if s2 != "" {
-		r.text(r.x0+colW+twoColumnGap, vTop+ascent(fontPlexBold, size2), s2, fontPlexBold, size2, 0, false)
+		r.text(rightX, vTop+ascent(fontPlexBold, size2), s2, fontPlexBold, size2, 0, false)
 	}
 	h := lineHeight(fontPlex, labelSize) + 4 +
 		max(lineHeight(fontPlexBold, size1), lineHeight(fontPlexBold, size2))
+	l.y = top + h + l.rowGap()
+	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
+	l.y += l.dottedHeight()
+}
+
+// stackedPair draws two label-above-value fields side by side: ALAMAT on the
+// left, NO. RM in the narrow right column that USIA uses. The address stays on
+// one line whenever it fits by shrinking, and only wraps for long addresses.
+func (l *layout) stackedPair(label, value, rightLabel, rightValue string) {
+	value = strings.TrimSpace(value)
+	rightValue = strings.TrimSpace(rightValue)
+	switch {
+	case value == "" && rightValue == "":
+		return
+	case rightValue == "":
+		l.stackedField(label, value, 23)
+		return
+	case value == "":
+		l.infoRow(rightLabel, rightValue, 24)
+		return
+	}
+
+	r := l.r
+	top := l.y
+	labelSize := 20
+	rightW := min(detailRightWidth, r.contentW)
+	leftW := r.contentW - rightW - twoColumnGap
+	rightX := r.x0 + r.contentW - rightW
+	labelBaseline := top + ascent(fontPlex, labelSize)
+	r.text(r.x0, labelBaseline, label, fontPlex, labelSize, 1, false)
+	r.text(rightX, labelBaseline, rightLabel, fontPlex, labelSize, 1, false)
+
+	valueTop := top + lineHeight(fontPlex, labelSize) + 3
+	lines, size := fitWrapped(value, fontPlexBold, 23, 20, 0, leftW, 2)
+	y := valueTop
+	for _, line := range lines {
+		r.text(r.x0, y+ascent(fontPlexBold, size), line, fontPlexBold, size, 0, false)
+		y += lineHeight(fontPlexBold, size) + 1
+	}
+	leftH := len(lines)*lineHeight(fontPlexBold, size) + max(0, len(lines)-1)
+
+	rm, rmSize := fitText(rightValue, fontPlexBold, 24, 20, 0, rightW)
+	rightH := 0
+	if rm != "" {
+		r.text(rightX, valueTop+ascent(fontPlexBold, rmSize), rm, fontPlexBold, rmSize, 0, false)
+		rightH = lineHeight(fontPlexBold, rmSize)
+	}
+	h := lineHeight(fontPlex, labelSize) + 3 + max(leftH, rightH)
 	l.y = top + h + l.rowGap()
 	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
 	l.y += l.dottedHeight()
@@ -634,7 +739,9 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 
 	l.infoRow("RUANG", c.Room, 30)
 	l.infoRow("DOKTER", c.Doctor, 26)
-	l.infoRow("LOKASI", c.Location, 26)
+	if c.ShowLocation {
+		l.infoRow("LOKASI", c.Location, 26)
+	}
 	clock := c.Time
 	if detail {
 		clock = c.TimeDetail
@@ -646,9 +753,8 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		l.band("DATA PASIEN", 22)
 		l.gap(6)
 		l.stackedField("NAMA", c.PatientName, 30)
-		l.stackedField("ALAMAT", c.Alamat, 23)
-		l.twoColRow("TGL. LAHIR", c.BirthDate, "USIA", c.Age)
-		l.infoRow("NO. RM", c.NoRM, 24)
+		l.stackedPair("ALAMAT", c.Alamat, "NO. RM", c.NoRM)
+		l.twoColRowWidths("TGL. LAHIR", c.BirthDate, "USIA", c.Age, detailRightWidth)
 		l.infoRow("JAMINAN", c.Guarantor, 24)
 	}
 

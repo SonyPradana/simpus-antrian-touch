@@ -9,13 +9,14 @@
   "autostart": false,
   "print": {
     "printer_name": "",
-    "puskesmas": "",
+    "puskesmas": "Puskesmas Lerep",
     "faskes": "",
     "width_dots": 384,
     "copies": 1,
     "feed_lines": 1,
     "backfeed_dots": 0,
-    "cut_mode": "each"
+    "cut_mode": "each",
+    "show_lokasi": false
   },
   "print_server": {
     "addr": "",

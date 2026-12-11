@@ -59,7 +59,7 @@ The card reads these queue fields, so a relay must forward them:
 | `patient.jenis_pasien` | `JAMINAN` row, printed as written in SIMPUS |
 | `bpjs.aktif`, `bpjs.jenis_peserta` | `(NONAKTIF)` note and the fallback guarantee |
 | `antrian.*`, `poli.nama`, `dokter.nama_dokter` | queue number, room, doctor, clock |
-| `lokasi` | `LOKASI` row (`poschecks.nama`) |
+| `lokasi` | `LOKASI` row (`poschecks.nama`); only drawn when the kiosk sets `print.show_lokasi: true` |
 
 The puskesmas name at the top of the card is **not** part of this payload; it
 comes from the kiosk's `print.puskesmas`. `bpjs.nama_provider` is the BPJS

@@ -56,8 +56,9 @@ Copy-Item config.example.json config.json
 | `print.width_dots` | printable width in dots: `384` for 58 mm paper at 203 dpi. Default 384 |
 | `print.copies` | number of two-sheet sets. Default 1 |
 | `print.feed_lines` | blank lines fed before each cut, 1–8. Default 1. Raise it when the cutter clips the last printed row |
-| `print.backfeed_dots` | reverse-feed dots before a sheet, 0–48. Default 0 (off). Only for printers that support reverse feed |
+| `print.backfeed_dots` | reverse-feed dots before a sheet, 0–255. Default 0 (off). Only for printers that support reverse feed; 85 dots is about 10.5 mm, the usual head-to-cutter gap |
 | `print.cut_mode` | `each` (default) cuts after every sheet; `end` cuts once after the staff sheet |
+| `print.show_lokasi` | `true` prints the `LOKASI` row. Default `false`: the row is hidden but the value is still read, so it can be switched back on without a rebuild |
 | `print_server.addr` | listen address of the print API, for example `:8081`. Empty = print server off, which is the default |
 | `print_server.api_key` | secret clients send as `X-API-Key`. Required when `addr` is set; an empty key refuses to start the server |
 | `autostart` | `true` = the kiosk adds itself to the Windows Run key so it opens after a reboot. Default `false` |
@@ -125,16 +126,24 @@ sheet, a cut, the staff sheet, a cut.
 
 ```json
 "print": {
-  "printer_name": "EPSON TM-T82 Receipt",
-  "puskesmas": "UPTD PUSKESMAS LEREP",
+  "printer_name": "POS-80C",
+  "puskesmas": "Puskesmas Lerep",
   "faskes": "",
-  "width_dots": 384,
+  "width_dots": 576,
   "copies": 1,
   "feed_lines": 1,
   "backfeed_dots": 0,
-  "cut_mode": "each"
+  "cut_mode": "each",
+  "show_lokasi": false
 }
 ```
+
+`print.puskesmas` is the header key. The card prints it exactly as written, so
+`Puskesmas Lerep` stays mixed case; only the empty fallback is `PUSKESMAS`.
+`print.faskes` is the old name and is still read when `print.puskesmas` is
+empty. The Petugas menu and the start-up log both show the header that was
+actually loaded, together with the config path, so a wrong `config.json` is
+visible without a test print.
 
 The card is rendered to a 1-bit bitmap and sent as an ESC/POS raster image, not
 as native printer text. That is what makes the Archivo Black number, IBM Plex
@@ -144,16 +153,21 @@ License; there is no font install step on the kiosk. The OFL texts live in
 `assets/fonts/` and are included in the portable zip.
 
 `width_dots` is the printable width of the head: 384 for 58 mm paper at
-203 dpi. The design canvas adds 28 dots of margin on each side, but those
-margins are cropped before the raster is sent, because the print head cannot
-put ink there.
+203 dpi, 576 for 80 mm paper such as the POS-80C. Some 80 mm clones have a
+512-dot head; use 512 when the right edge of the card is cut off. The design
+canvas adds 28 dots of margin on each side, but those margins are cropped
+before the raster is sent, because the print head cannot put ink there.
 
 The layout is chosen automatically from the queue response, not from a config
 switch:
 
 - **detail**: an existing patient with a name. It keeps the DATA PASIEN block
   with name, address, birth date, age, RM number and guarantee, and prints the
-  time down to the second (`08.14.32`).
+  time down to the second (`08.14.32`). The address sits on the left; `NO. RM`
+  shares the narrow right column with `USIA`, so the two line up. The address
+  stays on one line by shrinking its font to 20 dots and only wraps to a second
+  line when it is still too wide, which on 58 mm paper means a genuinely long
+  address.
 - **compact**: a new patient, a blank queue, a fallback without patient data,
   or an incomplete result. It stops before DATA PASIEN and prints only the
   queue details and time to the minute (`08.14`). There is no blank patient
@@ -164,8 +178,9 @@ Each field on the card comes from one place:
 | Row | Source |
 |---|---|
 | header | `print.puskesmas`, then the legacy `print.faskes`, then `PUSKESMAS` |
-| `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id` |
+| `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id`. Hidden unless `print.show_lokasi` is `true` |
 | `ALAMAT` | `patient.alamat`, the domicile address in SIMPUS (detail card only) |
+| `NO. RM` | `patient.no_rm`, digits only: `0012345`, not `00-12-345` |
 | `JAMINAN` | `patient.jenis_pasien` as written in SIMPUS, for example `BPJS NON PBI FASKES LUAR`; then `bpjs.jenis_peserta`; then `BPJS`/`UMUM`. An inactive BPJS card adds `(NONAKTIF)` |
 
 The header is local deployment data. `bpjs.nama_provider` is the faskes that
@@ -176,13 +191,26 @@ issued the BPJS card, not this puskesmas, so it is never used as the header.
 Two different margins are in play, and only one of them belongs to the app:
 
 - **Top blank after a cut** is the physical distance from the print head to the
-  cutter blade, usually 10–20 mm. No layout change removes it. Options:
-  set the printer's own "top margin / pre-feed before next print" setting, or
-  enable `print.backfeed_dots` (reverse feed) on a printer that supports it.
-  Start at `32` and step up; `48` is the useful ceiling.
+  cutter blade. On 80 mm printers such as the POS-80C it is about 10.5 mm, or
+  roughly 85 dots, so the paper always stops with that gap above the card.
+  Options, best first:
+  1. The printer utility's own paper-saving setting. On POS-80 tooling it is
+     under **Advanced Settings → Reduction Of Excessive Top Margin** (and
+     *Bottom Margin*). This is firmware, so it holds for every job and does not
+     depend on reverse feed.
+  2. `print.backfeed_dots`: the app sends `ESC K n` before each sheet to pull
+     the paper back towards the head. One dot is one printer dot (8 per mm), so
+     start at `80`–`85` and adjust in steps of 8. The range is 0–255; a value
+     beyond the printer's mechanism limit is ignored by the printer itself.
+     Reverse feed is noisy and some clones do not support it, so leave it at
+     `0` when the utility setting already fixed the gap.
 - **Bottom blank before a cut** is what the app feeds. The old build fed four
   lines (about 15 mm); `print.feed_lines` now defaults to `1`. Raise it to 2–4
   only if the cutter starts slicing the last printed row.
+
+Because the top gap comes from the hardware, a test print is the only way to
+calibrate it: measure the blank above the card, then change `backfeed_dots` by
+8 dots per millimetre and print again. The change is config-only, no rebuild.
 
 `print.cut_mode: "end"` cuts once after the staff sheet instead of twice. That
 removes the top margin of the second sheet and saves one feed, at the cost of
@@ -307,9 +335,16 @@ the real width. PNG files are 440 px wide including the 28-dot design margins
 and are the easiest way to review spacing.
 
 `preview` flags: `-variant detail|compact|all`, `-width`, `-faskes`, `-lokasi`.
-`-faskes` sets the header name, same as `print.puskesmas`. The flag only forces
-a layout for review; the kiosk chooses the layout automatically.
-`preview/` is generated output; do not commit it.
+`-faskes` sets the header name, same as `print.puskesmas`. `-lokasi` is empty by
+default, matching `show_lokasi: false`; pass a name to review the row as it
+would print. The flag only forces a layout for review; the kiosk chooses the
+layout automatically. `preview/` is generated output; do not commit it.
+
+For an 80 mm printer, preview at the real width:
+
+```powershell
+go run . preview -out preview -width 576
+```
 
 No printer on the dev PC? Any installed printer proves the plumbing, and
 **Send To OneNote 16** is handy when it exists: its port is `nul:`, so the job
