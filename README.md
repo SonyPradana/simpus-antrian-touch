@@ -53,7 +53,7 @@ Copy-Item config.example.json config.json
 | `print.printer_name` | exact Windows printer name. Empty = printing off, which is the default |
 | `print.puskesmas` | local puskesmas name printed at the top of every card, for example `UPTD PUSKESMAS LEREP`. Server data is never used here |
 | `print.faskes` | legacy name for `print.puskesmas`, kept so an older `config.json` keeps its header |
-| `print.width_dots` | printable width in dots: `384` for 58 mm paper at 203 dpi. Default 384 |
+| `print.width_dots` | printable width in dots, matching the head. Default and this kiosk: `384` |
 | `print.copies` | number of two-sheet sets. Default 1 |
 | `print.feed_lines` | blank lines fed before each cut, 1–8. Default 1. Raise it when the cutter clips the last printed row |
 | `print.backfeed_dots` | reverse-feed dots before a sheet, 0–255. Default 0 (off); this POS-80C needs about `136` for its 1.7 cm head-to-cutter gap. Only for printers that support reverse feed |
