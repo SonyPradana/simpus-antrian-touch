@@ -14,7 +14,7 @@
     "width_dots": 384,
     "copies": 1,
     "feed_lines": 1,
-    "backfeed_dots": 0,
+    "backfeed_dots": 136,
     "cut_mode": "each",
     "show_lokasi": false
   },

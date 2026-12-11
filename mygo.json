@@ -1,6 +1,6 @@
 {
   "name": "simpus-antrian-interactive",
   "identifier": "id.go.simpus.antrianinteractive",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "out": "build"
 }
