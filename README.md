@@ -73,9 +73,9 @@ Leaving `dry_run: true` is safe but useless in production: patients receive a
 number that the polyclinic never sees.
 
 `config.json` and `log/` are not committed because they contain the API key.
-`build/` and `preview/` are generated output. There is no `.gitignore` in this
-repo — do not `git add` those folders, and do not add `config.json` to the
-repo.
+`build/`, `preview/`, and `log/` are generated output and are listed in
+`.gitignore`, so they stay out of commits on their own. Keep `config.json` out
+of the repo as well.
 
 When `mock: false`, `api_key` and `poscheck_id` must be filled in; the app
 refuses to start with a message naming which field is empty. If the file was
