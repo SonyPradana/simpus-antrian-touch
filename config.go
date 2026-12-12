@@ -21,6 +21,10 @@ type Config struct {
 	APIKey     string `json:"api_key"`
 	PoscheckID string `json:"poscheck_id"`
 	PetugasID  string `json:"petugas_id"`
+	// Theme selects the kiosk palette in theme.go. Empty or unknown values
+	// fall back to "lotus-terang"; the choice can become a staff setting
+	// later without changing the screens.
+	Theme string `json:"theme"`
 	// Mock uses made-up data in memory, to develop screens without a server
 	// and without a database.
 	Mock bool `json:"mock"`
@@ -290,6 +294,7 @@ func (c *Config) normalize() {
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.PoscheckID = strings.TrimSpace(c.PoscheckID)
 	c.PetugasID = strings.TrimSpace(c.PetugasID)
+	c.Theme = themeNameOrDefault(c.Theme)
 
 	c.Print.PrinterName = strings.TrimSpace(c.Print.PrinterName)
 	c.Print.Puskesmas = strings.TrimSpace(c.Print.Puskesmas)

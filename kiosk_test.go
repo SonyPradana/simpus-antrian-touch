@@ -37,6 +37,18 @@ func TestKioskOptionsLockTheWindow(t *testing.T) {
 	}
 }
 
+// The first frame is painted before the view can set a theme, so the window
+// color must come from the same palette registry as the screens.
+func TestKioskBackgroundFollowsTheme(t *testing.T) {
+	for _, name := range []string{"", themeLotusBright, themeLotus} {
+		opts := kioskOptions(&Config{Theme: name}, func(*ui.Context) {})
+		if opts.BackgroundColor != themeBackground(name) {
+			t.Errorf("theme %q: window background %q, want %q",
+				name, opts.BackgroundColor, themeBackground(name))
+		}
+	}
+}
+
 // windowed: true uses a normal window so development is not held hostage.
 func TestWindowedOptionForDevelopment(t *testing.T) {
 	opts := kioskOptions(&Config{Windowed: true}, func(*ui.Context) {})

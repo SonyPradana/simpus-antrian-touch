@@ -5,31 +5,35 @@ import "github.com/egoist/mygo/ui"
 // keypad builds the on-screen number keyboard. Big digits, wide touch
 // targets, no unnecessary buttons — elderly patients use one finger.
 //
+// The digits follow the phone keypad patients already know: 1-2-3 on the top
+// row and 0 on the bottom row between the two utility keys. Finger memory
+// beats a row of nine numbers.
+//
 // The delete button is written as a word, not an arrow glyph: the kiosk's
 // system font does not always have a "⌫" glyph and renders an empty box.
 func keypad(c *ui.Context, digits *string, onTouch func()) {
 	keys := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}
-	ui.Grid(c).Columns(3).Gap(14).Children(func() {
+	ui.Grid(c).Columns(3).Gap(10).Children(func() {
 		for _, k := range keys {
 			key := k
-			if ui.Button(c.Key("digit-"+key), key).FontSize(38).Height(88).Clicked() {
+			if ui.Button(c.Key("digit-"+key), key).FontSize(34).Height(72).Clicked() {
 				if appendDigit(digits, key) {
 					onTouch()
 				}
 			}
 		}
-		if ui.Button(c.Key("keypad-clear"), "Kosongkan").Label("Kosongkan semua").
-			FontSize(20).Height(88).Clicked() {
+		if ui.Button(c.Key("keypad-clear"), "Kosong").Label("Kosongkan semua").
+			FontSize(18).Height(72).Clicked() {
 			*digits = ""
 			onTouch()
 		}
-		if ui.Button(c.Key("digit-0"), "0").FontSize(38).Height(88).Clicked() {
+		if ui.Button(c.Key("digit-0"), "0").FontSize(34).Height(72).Clicked() {
 			if appendDigit(digits, "0") {
 				onTouch()
 			}
 		}
 		if ui.Button(c.Key("keypad-back"), "Hapus").Label("Hapus satu angka").
-			FontSize(20).Height(88).Clicked() {
+			FontSize(18).Height(72).Clicked() {
 			d := CleanIdentifier(*digits)
 			if d != "" {
 				*digits = d[:len(d)-1]

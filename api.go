@@ -290,7 +290,9 @@ func ModeForLookup(r *LookupResult) string {
 	return "blank"
 }
 
-// BPJSVerdict condenses BPJS status into three possibilities for screen 6.
+// BPJSVerdict condenses the optional BPJS check into three possibilities. The
+// kiosk screens show the guarantee from SIMPUS; this verdict is for callers
+// that need a verified active/inactive signal.
 type BPJSVerdict int
 
 const (
