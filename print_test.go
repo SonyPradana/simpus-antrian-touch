@@ -462,16 +462,15 @@ func TestDetailCardHeightBudget(t *testing.T) {
 	}
 }
 
-// The paper budget is measured from the cut edge: 101 mm is the optimal
-// length to the last printed row (808 dots), and 104 mm (832 dots) is the
-// hard maximum including the bottom feed. With the configured 15 mm backfeed
-// the remaining top blank is 2 mm (16 dots); the bottom feed is 2 mm too.
+// The printed-card budget excludes the printer's fixed head-to-cutter gap
+// (17 mm on this POS-80C; see README "Paper margins"). 101 mm (808 dots) is
+// the optimal length to the last printed row, and 104 mm (832 dots) is the
+// hard maximum including the 2 mm bottom feed.
 func TestCardLengthBudget(t *testing.T) {
 	const (
-		topMarginDots = 16
-		feedDots      = 16
-		optimalDots   = 101 * 8
-		maxDots       = 104 * 8
+		feedDots    = 16
+		optimalDots = 101 * 8
+		maxDots     = 104 * 8
 	)
 	opts := renderOptions{WidthDots: 384}
 
@@ -480,11 +479,11 @@ func TestCardLengthBudget(t *testing.T) {
 
 	for name, c := range map[string]cardData{"detail": real, "sample": sample} {
 		h := renderCard(c, sheetPatient, opts).Image.Bounds().Dy()
-		if got := topMarginDots + h; got > optimalDots {
-			t.Errorf("%s: cut edge to last row %d dots, want <= %d (101 mm)", name, got, optimalDots)
+		if h > optimalDots {
+			t.Errorf("%s: printed card %d dots, want <= %d (101 mm)", name, h, optimalDots)
 		}
-		if got := topMarginDots + h + feedDots; got > maxDots {
-			t.Errorf("%s: paper length %d dots, want <= %d (104 mm)", name, got, maxDots)
+		if got := h + feedDots; got > maxDots {
+			t.Errorf("%s: printed card plus feed %d dots, want <= %d (104 mm)", name, got, maxDots)
 		}
 	}
 }

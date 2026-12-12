@@ -31,10 +31,10 @@ func escFeedDots(dots int) []byte {
 }
 
 // escReverseFeed pulls the paper back n dots (ESC K n). Support varies by
-// printer; it is only sent when backfeed_dots is explicitly enabled. The
-// command carries one byte, so 255 dots is the ceiling. The POS-80 family is
-// about 10.5 mm (roughly 85 dots) from head to cutter, which is why the old
-// 48-dot cap could not remove the blank above the card.
+// printer; on this unit it had only a slight effect on the 17 mm head-to-
+// cutter gap, so backfeed_dots defaults to 0 and the command is only sent
+// when it is explicitly enabled. The command carries one byte, so 255 dots
+// is the ceiling.
 func escReverseFeed(dots int) []byte {
 	if dots < 0 {
 		dots = 0

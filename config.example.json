@@ -15,7 +15,7 @@
     "copies": 1,
     "feed_lines": 1,
     "feed_dots": 16,
-    "backfeed_dots": 120,
+    "backfeed_dots": 0,
     "cut_mode": "each",
     "show_lokasi": false
   },

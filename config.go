@@ -78,9 +78,9 @@ type PrintConfig struct {
 	FeedDots int `json:"feed_dots"`
 	// BackfeedDots reverses the paper before a sheet so the leading edge
 	// sits closer to the print head, reducing the blank at the top. Default
-	// 0 = off. On this POS-80C the head-to-cutter gap is 17 mm; 120 dots
-	// (15 mm) leaves about 2 mm of top margin. Only enable it on printers
-	// that support reverse feed.
+	// 0 = off, which is the chosen setting for this POS-80C: ESC K had only
+	// a slight effect, and the 17 mm head-to-cutter gap is a printer limit.
+	// Only enable it on printers that support reverse feed.
 	BackfeedDots int `json:"backfeed_dots"`
 	// CutMode is "each" (default) to cut after every sheet, or "end" to cut
 	// once after the staff sheet. "end" removes one hardware margin but the
