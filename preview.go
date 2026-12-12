@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -17,8 +18,8 @@ func runPreview(args []string) error {
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	out := fs.String("out", "preview", "folder keluaran")
 	width := fs.Int("width", 384, "lebar cetak dalam dot")
-	faskes := fs.String("faskes", "Puskesmas Lerep", "nama faskes di header")
-	lokasi := fs.String("lokasi", "Puskesmas Induk", "nilai baris LOKASI")
+	faskes := fs.String("faskes", "Puskesmas Lerep", "nama puskesmas di header")
+	lokasi := fs.String("lokasi", "", "nilai baris LOKASI; kosong = sembunyikan seperti default")
 	variant := fs.String("variant", "all", "detail, compact, atau all")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -63,7 +64,10 @@ func runPreview(args []string) error {
 			return err
 		}
 
-		sample := sampleCard(&Config{Print: PrintConfig{Faskes: *faskes}}, now)
+		sample := sampleCard(&Config{Print: PrintConfig{
+			Puskesmas:  *faskes,
+			ShowLokasi: strings.TrimSpace(*lokasi) != "",
+		}}, now)
 		sample.Location = *lokasi
 		sample.Variant = variantDetail
 		if err := writePreviewSet(*out, "kartu-detail-contoh", sample,
@@ -78,22 +82,24 @@ func runPreview(args []string) error {
 
 func previewCard(faskes, lokasi string, now time.Time) cardData {
 	return cardData{
-		Code:        "A017",
-		Faskes:      faskes,
-		Room:        "Poli Umum",
-		Doctor:      "dr. Contoh Nama",
-		Location:    lokasi,
-		Date:        "24 Nov 2026",
-		Time:        "08.14",
-		TimeDetail:  "08.14.32",
-		PatientName: "SUPARMAN WIJAYA",
-		BirthDate:   "12 Mei 1948",
-		Age:         "78 tahun",
-		NoRM:        "00-12-345",
-		Guarantor:   "BPJS",
-		Waiting:     12,
-		PrintedAt:   now,
-		Variant:     variantDetail,
+		Code:         "A017",
+		Faskes:       faskes,
+		Room:         "Poli Umum",
+		Doctor:       "dr. Contoh Nama",
+		Location:     lokasi,
+		ShowLocation: strings.TrimSpace(lokasi) != "",
+		Date:         "24 Nov 2026",
+		Time:         "08.14",
+		TimeDetail:   "08.14.32",
+		PatientName:  "SUPARMAN WIJAYA",
+		BirthDate:    "12 Mei 1948",
+		Age:          "78 tahun",
+		NoRM:         "0012345",
+		Alamat:       "Dusun Keji RT 02 RW 03, Desa Keji",
+		Guarantor:    "BPJS NON PBI FASKES LUAR",
+		Waiting:      12,
+		PrintedAt:    now,
+		Variant:      variantDetail,
 	}
 }
 

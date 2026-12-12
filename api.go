@@ -24,6 +24,7 @@ type Patient struct {
 	TanggalLahir string `json:"tanggal_lahir"`
 	NoBPJS       string `json:"no_bpjs"`
 	NIK          string `json:"nik"`
+	JenisPasien  string `json:"jenis_pasien"`
 	IsBPJS       bool   `json:"is_bpjs"`
 }
 

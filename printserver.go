@@ -35,6 +35,7 @@ type printServer struct {
 	log  *Logger
 	prn  printer
 	opts renderOptions
+	job  cardJobOptions
 	now  func() time.Time
 
 	// mu guards the in-memory print registry. The kiosk and the HTTP handler
@@ -52,6 +53,7 @@ func newPrintServer(cfg *Config, lg *Logger, prn printer) *printServer {
 		log:       lg,
 		prn:       prn,
 		opts:      renderOptions{WidthDots: cfg.Print.printWidthDots()},
+		job:       cfg.cardJobOptions(),
 		now:       time.Now,
 		printed:   make(map[string]bool),
 		lastQueue: make(map[string]*QueueResult),
@@ -197,7 +199,7 @@ func (s *printServer) printCard(code string, req printRequest) error {
 	s.mu.Unlock()
 
 	card := cardFromQueue(req.Queue, s.cfg, s.now())
-	job := encodeCardJob(card, s.opts)
+	job := encodeCardJob(card, s.opts, s.job)
 	if err := s.prn.Print(job, s.cfg.Print.printCopies()); err != nil {
 		s.log.Error("print server: cetak kode=%s gagal: %v", code, err)
 		return printErr(http.StatusBadGateway, "PRINT_FAILED", "printer refused the job: %v", err)

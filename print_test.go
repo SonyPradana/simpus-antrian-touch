@@ -64,19 +64,19 @@ func hasText(texts []string, want string) bool {
 func TestCardFromQueueMapsFacts(t *testing.T) {
 	res := ticketResult()
 	res.Queue.Waktu = "2026-11-18 09:30:42"
-	res.BPJS = &BPJSStatus{IsBPJS: true, NamaProvider: "Puskesmas Induk"}
+	res.BPJS = &BPJSStatus{IsBPJS: true, NamaProvider: "Lerep"}
 	res.Patient.IsBPJS = true
 	now := time.Date(2026, 11, 18, 9, 30, 0, 0, time.Local)
-	c := cardFromQueue(res, &Config{PoscheckID: "01"}, now)
+	c := cardFromQueue(res, &Config{Print: PrintConfig{Puskesmas: "UPTD PUSKESMAS LEREP"}}, now)
 
 	if c.Code != "A007" || c.Room != "Poli Umum" || c.Doctor != "dr. Ani" {
 		t.Fatalf("card facts wrong: %+v", c)
 	}
-	if c.Faskes != "Puskesmas Induk" {
-		t.Errorf("faskes %q, want the BPJS provider name", c.Faskes)
+	if c.Faskes != "UPTD PUSKESMAS LEREP" {
+		t.Errorf("faskes %q, want the local config name", c.Faskes)
 	}
-	if c.Location != "Puskesmas Induk" {
-		t.Errorf("location %q, want BPJS provider", c.Location)
+	if c.Location != "Puskesmas Lerep" {
+		t.Errorf("location %q, want the server poscheck name", c.Location)
 	}
 	if c.Date != "18 Nov 2026" {
 		t.Errorf("date %q, want 18 Nov 2026", c.Date)
@@ -84,8 +84,8 @@ func TestCardFromQueueMapsFacts(t *testing.T) {
 	if c.Time != "09.30" || c.TimeDetail != "09.30.42" {
 		t.Errorf("times %q/%q, want 09.30/09.30.42", c.Time, c.TimeDetail)
 	}
-	if c.NoRM != "00-01-23" {
-		t.Errorf("no RM %q, want 00-01-23", c.NoRM)
+	if c.NoRM != "000123" {
+		t.Errorf("no RM %q, want the plain digits 000123", c.NoRM)
 	}
 	if c.Guarantor != "BPJS" {
 		t.Errorf("guarantor %q, want BPJS", c.Guarantor)
@@ -95,31 +95,50 @@ func TestCardFromQueueMapsFacts(t *testing.T) {
 	}
 }
 
-func TestCardHeaderFallsBackFromConfigToServer(t *testing.T) {
+func TestCardMapsAddressAndRawGuarantee(t *testing.T) {
 	res := ticketResult()
-	res.Lokasi = "Puskesmas Lerep"
+	res.Patient.Alamat = "Dusun Keji RT 02 RW 03, Desa Keji"
+	res.Patient.JenisPasien = "BPJS NON PBI FASKES LUAR"
+	res.Patient.IsBPJS = true
+	c := cardFromQueue(res, &Config{}, time.Now())
 
-	c := cardFromQueue(res, &Config{Print: PrintConfig{Faskes: "  Puskesmas Override  "}}, time.Now())
-	if c.Faskes != "Puskesmas Override" {
-		t.Errorf("config faskes %q, want trimmed override", c.Faskes)
+	if c.Alamat != res.Patient.Alamat {
+		t.Errorf("alamat %q, want %q", c.Alamat, res.Patient.Alamat)
+	}
+	if c.Guarantor != "BPJS NON PBI FASKES LUAR" {
+		t.Errorf("guarantor %q, want the raw patient type", c.Guarantor)
+	}
+}
+
+func TestCardHeaderUsesConfigOnly(t *testing.T) {
+	res := ticketResult()
+	res.Lokasi = "PKD KEJI"
+	res.BPJS = &BPJSStatus{NamaProvider: "Lerep"}
+
+	c := cardFromQueue(res, &Config{Print: PrintConfig{Puskesmas: "  UPTD PUSKESMAS LEREP  "}}, time.Now())
+	if c.Faskes != "UPTD PUSKESMAS LEREP" {
+		t.Errorf("puskesmas %q, want trimmed config name", c.Faskes)
 	}
 
-	res.BPJS = &BPJSStatus{NamaProvider: "Puskesmas BPJS"}
-	c = cardFromQueue(res, &Config{}, time.Now())
-	if c.Faskes != "Puskesmas BPJS" {
-		t.Errorf("faskes %q, want BPJS provider", c.Faskes)
+	c = cardFromQueue(res, &Config{Print: PrintConfig{Faskes: "  Puskesmas Legacy  "}}, time.Now())
+	if c.Faskes != "Puskesmas Legacy" {
+		t.Errorf("legacy faskes %q, want trimmed alias", c.Faskes)
 	}
 
-	res.BPJS = nil
-	c = cardFromQueue(res, &Config{}, time.Now())
-	if c.Faskes != "Puskesmas Lerep" {
-		t.Errorf("faskes %q, want server location", c.Faskes)
-	}
-
-	res.Lokasi = ""
+	// BPJS provider and server location are not header fallbacks.
 	c = cardFromQueue(res, &Config{}, time.Now())
 	if c.Faskes != "PUSKESMAS" {
-		t.Errorf("faskes %q, want PUSKESMAS", c.Faskes)
+		t.Errorf("faskes %q, want PUSKESMAS even with BPJS data", c.Faskes)
+	}
+}
+
+func TestCardLocationFallsBackToPoscheck(t *testing.T) {
+	res := ticketResult()
+	res.Lokasi = ""
+	res.BPJS = &BPJSStatus{NamaProvider: "Lerep"}
+	c := cardFromQueue(res, &Config{PoscheckID: "PKD-KEJI"}, time.Now())
+	if c.Location != "PKD-KEJI" {
+		t.Errorf("location %q, want poscheck fallback", c.Location)
 	}
 }
 
@@ -178,15 +197,6 @@ func TestCardVariantIsAutomatic(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: variant %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestCardLocationFallsBackToPoscheck(t *testing.T) {
-	res := ticketResult()
-	res.BPJS = &BPJSStatus{}
-	c := cardFromQueue(res, &Config{PoscheckID: "PKD-KEJI"}, time.Now())
-	if c.Location != "PKD-KEJI" {
-		t.Errorf("location %q, want poscheck fallback", c.Location)
 	}
 }
 
@@ -249,9 +259,14 @@ func TestGuaranteeOf(t *testing.T) {
 		want string
 	}{
 		{"umum", &Patient{}, nil, "UMUM"},
+		{"raw patient type", &Patient{JenisPasien: "BPJS NON PBI FASKES LUAR"}, nil, "BPJS NON PBI FASKES LUAR"},
+		{"raw type wins over bpjs fallback", &Patient{JenisPasien: "BPJS PBI", IsBPJS: true}, &BPJSStatus{IsBPJS: true, JenisPeserta: "BPJS NON PBI"}, "BPJS PBI"},
+		{"bpjs fallback", &Patient{}, &BPJSStatus{IsBPJS: true, JenisPeserta: "BPJS NON PBI"}, "BPJS NON PBI"},
 		{"patient bpjs", &Patient{IsBPJS: true}, nil, "BPJS"},
 		{"status bpjs", nil, &BPJSStatus{IsBPJS: true}, "BPJS"},
-		{"inactive", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS (nonaktif)"},
+		{"inactive raw type", &Patient{JenisPasien: "BPJS PBI", IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS PBI (NONAKTIF)"},
+		{"inactive fallback", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS (NONAKTIF)"},
+		{"inactive umum is not marked", &Patient{JenisPasien: "UMUM"}, &BPJSStatus{Aktif: &inactive}, "UMUM"},
 		{"active", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &active}, "BPJS"},
 	}
 	for _, c := range cases {
@@ -263,11 +278,12 @@ func TestGuaranteeOf(t *testing.T) {
 
 func TestFormatRM(t *testing.T) {
 	cases := map[string]string{
-		"000123":    "00-01-23",
-		"0012345":   "00-12-345",
-		"123":       "123",
-		"":          "",
-		"00-12-345": "00-12-345",
+		"000123":       "000123",
+		"0012345":      "0012345",
+		"123":          "123",
+		"":             "",
+		"00-12-345":    "0012345",
+		"RM 00/12 345": "0012345",
 	}
 	for in, want := range cases {
 		if got := formatRM(in); got != want {
@@ -318,6 +334,160 @@ func TestRenderSheets(t *testing.T) {
 	}
 }
 
+func TestRenderDetailShowsAddressAndGuarantee(t *testing.T) {
+	res := ticketResult()
+	res.Patient.Alamat = "Dusun Keji RT 02 RW 03, Desa Keji"
+	res.Patient.JenisPasien = "BPJS NON PBI FASKES LUAR"
+	res.Patient.IsBPJS = true
+	c := cardFromQueue(res, &Config{Print: PrintConfig{
+		Puskesmas:  "UPTD PUSKESMAS LEREP",
+		ShowLokasi: true,
+	}}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+
+	detail := renderCard(c, sheetPatient, opts)
+	for _, want := range []string{
+		"UPTD PUSKESMAS LEREP",
+		"Puskesmas Lerep",
+		"ALAMAT",
+		"Dusun Keji",
+		"Desa Keji",
+		"NO. RM",
+		"000123",
+		"JAMINAN",
+		"BPJS NON PBI FASKES LUAR",
+	} {
+		if !hasText(detail.Texts, want) {
+			t.Errorf("detail card is missing %q", want)
+		}
+	}
+
+	c.Variant = variantCompact
+	compact := renderCard(c, sheetPatient, opts)
+	for _, forbidden := range []string{"ALAMAT", "JAMINAN", "Dusun Keji", "BPJS NON PBI"} {
+		if hasText(compact.Texts, forbidden) {
+			t.Errorf("compact card must not contain %q", forbidden)
+		}
+	}
+}
+
+// The address gets the left column; NO. RM shares the narrow right column with
+// USIA. Ordinary addresses must stay on one line, and only a genuinely long
+// one may wrap to a second line.
+func TestFitWrappedKeepsAddressOnOneLine(t *testing.T) {
+	leftW := 384 - detailRightWidth - twoColumnGap
+
+	lines, size := fitWrapped("Jl. Raya Lerep No. 12", fontPlexBold, 23, 20, 0, leftW, 2)
+	if len(lines) != 1 {
+		t.Errorf("short address wrapped to %v, want one line", lines)
+	}
+	if size > 23 {
+		t.Errorf("short address size %d, want at most 23", size)
+	}
+
+	lines, _ = fitWrapped("Dusun Keji RT 02 RW 03, Desa Keji", fontPlexBold, 23, 20, 0, leftW, 2)
+	if len(lines) != 2 {
+		t.Errorf("long address lines %v, want two", lines)
+	}
+
+	veryLong := "Dusun Keji RT 02 RW 03, Desa Keji, Kecamatan Ungaran Barat, Kabupaten Semarang"
+	lines, _ = fitWrapped(veryLong, fontPlexBold, 23, 20, 0, leftW, 2)
+	if len(lines) != 2 {
+		t.Fatalf("very long address lines %d, want at most 2", len(lines))
+	}
+	if !strings.HasSuffix(lines[1], "..") {
+		t.Errorf("second line %q, want it truncated", lines[1])
+	}
+
+	// At 80 mm the same address fits on one line.
+	wide := 576 - detailRightWidth - twoColumnGap
+	lines, _ = fitWrapped("Dusun Keji RT 02 RW 03, Desa Keji", fontPlexBold, 23, 20, 0, wide, 2)
+	if len(lines) != 1 {
+		t.Errorf("80 mm address lines %v, want one", lines)
+	}
+}
+
+func TestRenderLocationHiddenByDefault(t *testing.T) {
+	res := ticketResult()
+	res.Lokasi = "Puskesmas Lerep"
+	opts := renderOptions{WidthDots: 384}
+
+	c := cardFromQueue(res, &Config{}, time.Now())
+	card := renderCard(c, sheetPatient, opts)
+	if hasText(card.Texts, "LOKASI") {
+		t.Errorf("LOKASI must be hidden by default, texts: %q", card.Texts)
+	}
+
+	c = cardFromQueue(res, &Config{Print: PrintConfig{ShowLokasi: true}}, time.Now())
+	card = renderCard(c, sheetPatient, opts)
+	if !hasText(card.Texts, "LOKASI") || !hasText(card.Texts, "Puskesmas Lerep") {
+		t.Errorf("show_lokasi must draw the row, texts: %q", card.Texts)
+	}
+}
+
+// The header is deployment text, so its capitalisation is the operator's, not
+// the renderer's. Only the empty fallback is uppercase.
+func TestRenderHeaderKeepsConfiguredCase(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{Print: PrintConfig{Puskesmas: "Puskesmas Lerep"}}, time.Now())
+	card := renderCard(c, sheetPatient, renderOptions{WidthDots: 384})
+	if !hasText(card.Texts, "Puskesmas Lerep") {
+		t.Errorf("header must keep the configured case, texts: %q", card.Texts)
+	}
+	if hasText(card.Texts, "PUSKESMAS LEREP") {
+		t.Error("header must not be forced to uppercase")
+	}
+}
+
+// The detail card carries more fields than before but must stay within the
+// paper budget: 900 dots is about 112 mm, still shorter than the old 930-dot
+// card and far below the 2000-dot canvas.
+func TestDetailCardHeightBudget(t *testing.T) {
+	res := ticketResult()
+	res.Patient.Alamat = "Dusun Keji RT 02 RW 03, Desa Keji"
+	res.Patient.JenisPasien = "BPJS NON PBI FASKES LUAR"
+	res.Patient.IsBPJS = true
+	c := cardFromQueue(res, &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+
+	detail := renderCard(c, sheetPatient, opts)
+	if h := detail.Image.Bounds().Dy(); h > 900 {
+		t.Errorf("detail height %d, want <= 900 dots", h)
+	}
+
+	c.Variant = variantCompact
+	compact := renderCard(c, sheetPatient, opts)
+	if h := compact.Image.Bounds().Dy(); h >= detail.Image.Bounds().Dy() {
+		t.Errorf("compact height %d, want less than detail %d",
+			h, detail.Image.Bounds().Dy())
+	}
+}
+
+// The printed-card budget excludes the printer's fixed head-to-cutter gap
+// (17 mm on this POS-80C; see README "Paper margins"). 101 mm (808 dots) is
+// the optimal length to the last printed row, and 104 mm (832 dots) is the
+// hard maximum including the 2 mm bottom feed.
+func TestCardLengthBudget(t *testing.T) {
+	const (
+		feedDots    = 16
+		optimalDots = 101 * 8
+		maxDots     = 104 * 8
+	)
+	opts := renderOptions{WidthDots: 384}
+
+	real := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	sample := sampleCard(&Config{}, time.Now())
+
+	for name, c := range map[string]cardData{"detail": real, "sample": sample} {
+		h := renderCard(c, sheetPatient, opts).Image.Bounds().Dy()
+		if h > optimalDots {
+			t.Errorf("%s: printed card %d dots, want <= %d (101 mm)", name, h, optimalDots)
+		}
+		if got := h + feedDots; got > maxDots {
+			t.Errorf("%s: printed card plus feed %d dots, want <= %d (104 mm)", name, got, maxDots)
+		}
+	}
+}
+
 func TestRenderCompactOmitsPatientData(t *testing.T) {
 	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
 	opts := renderOptions{WidthDots: 384}
@@ -333,7 +503,7 @@ func TestRenderCompactOmitsPatientData(t *testing.T) {
 		t.Error("detail card is missing the DATA PASIEN band")
 	}
 	for _, forbidden := range []string{
-		"NAMA", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
+		"NAMA", "ALAMAT", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
 		"Lengkapi data di loket",
 	} {
 		if hasText(compact.Texts, forbidden) {
@@ -365,7 +535,7 @@ func TestRenderBlankIsCompact(t *testing.T) {
 		t.Error("blank card must not have the DATA PASIEN band")
 	}
 	for _, forbidden := range []string{
-		"NAMA", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
+		"NAMA", "ALAMAT", "TGL. LAHIR", "USIA", "NO. RM", "JAMINAN", "BPJS", "UMUM",
 		"Lengkapi data di loket", "Siti Rahayu",
 	} {
 		if hasText(card.Texts, forbidden) {
@@ -391,7 +561,6 @@ func TestRenderSampleAndDryRunMarked(t *testing.T) {
 
 	for _, want := range []string{
 		"CONTOH - TES CETAK",
-		"INI TES, BUKAN NOMOR ANTRIAN",
 		"MODE UJI",
 		"TIDAK TERSIMPAN DI SIMPUS",
 	} {
@@ -404,7 +573,7 @@ func TestRenderSampleAndDryRunMarked(t *testing.T) {
 func TestEncodeCardJobHasTwoSheetsAndCuts(t *testing.T) {
 	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
 	opts := renderOptions{WidthDots: 384}
-	job := encodeCardJob(c, opts)
+	job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1})
 
 	if !bytes.HasPrefix(job, escInit) {
 		t.Error("job must start with ESC @")
@@ -413,8 +582,11 @@ func TestEncodeCardJobHasTwoSheetsAndCuts(t *testing.T) {
 	if n := bytes.Count(job, header); n != 2 {
 		t.Errorf("raster headers %d, want 2", n)
 	}
-	if n := bytes.Count(job, escFeedCut); n != 2 {
+	if n := bytes.Count(job, escCut); n != 2 {
 		t.Errorf("cut sequences %d, want 2", n)
+	}
+	if n := bytes.Count(job, escFeed(1)); n != 2 {
+		t.Errorf("feed sequences %d, want 2", n)
 	}
 	idx := bytes.Index(job, header)
 	if idx < 0 || idx+8 > len(job) {
@@ -429,6 +601,73 @@ func TestEncodeCardJobHasTwoSheetsAndCuts(t *testing.T) {
 	if height < 500 {
 		t.Errorf("raster height %d, want a full card", height)
 	}
+}
+
+func TestEncodeCardJobCutAndFeedOptions(t *testing.T) {
+	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	opts := renderOptions{WidthDots: 384}
+
+	t.Run("feed lines", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 3})
+		if n := bytes.Count(job, escFeed(3)); n != 2 {
+			t.Errorf("3-line feed sequences %d, want 2", n)
+		}
+		if bytes.Contains(job, escFeed(4)) {
+			t.Error("job still contains the old 4-line feed")
+		}
+	})
+
+	t.Run("cut at end", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, CutAtEnd: true})
+		if n := bytes.Count(job, escCut); n != 1 {
+			t.Errorf("cut sequences %d, want 1", n)
+		}
+		if n := bytes.Count(job, escFeed(1)); n != 1 {
+			t.Errorf("feed sequences %d, want 1", n)
+		}
+	})
+
+	t.Run("feed dots replace lines", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, FeedDots: 16})
+		if n := bytes.Count(job, escFeedDots(16)); n != 2 {
+			t.Errorf("16-dot feed sequences %d, want 2", n)
+		}
+		if n := bytes.Count(job, escFeed(1)); n != 0 {
+			t.Errorf("legacy line feed sequences %d, want 0 when feed_dots is set", n)
+		}
+	})
+
+	t.Run("backfeed", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, BackfeedDots: 32})
+		if n := bytes.Count(job, escReverseFeed(32)); n != 2 {
+			t.Errorf("backfeed sequences %d, want 2", n)
+		}
+
+		end := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, BackfeedDots: 32, CutAtEnd: true})
+		if n := bytes.Count(end, escReverseFeed(32)); n != 1 {
+			t.Errorf("backfeed at end %d, want 1 (before the first sheet only)", n)
+		}
+	})
+
+	t.Run("clamped", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: -1, BackfeedDots: 200})
+		if n := bytes.Count(job, escFeed(1)); n != 2 {
+			t.Errorf("default feed sequences %d, want 2", n)
+		}
+		if n := bytes.Count(job, escReverseFeed(200)); n != 2 {
+			t.Errorf("200-dot backfeed sequences %d, want 2", n)
+		}
+
+		ceiling := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, BackfeedDots: 300})
+		if n := bytes.Count(ceiling, escReverseFeed(255)); n != 2 {
+			t.Errorf("clamped 255-dot backfeed sequences %d, want 2", n)
+		}
+
+		feedCeiling := encodeCardJob(c, opts, cardJobOptions{FeedDots: 300})
+		if n := bytes.Count(feedCeiling, escFeedDots(255)); n != 2 {
+			t.Errorf("clamped 255-dot feed sequences %d, want 2", n)
+		}
+	})
 }
 
 func TestWritePDF(t *testing.T) {
@@ -540,12 +779,45 @@ func TestPrintConfigNormalises(t *testing.T) {
 	}
 }
 
+func TestPrintJobConfigDefaultsAndClamps(t *testing.T) {
+	cases := []struct {
+		name         string
+		print        PrintConfig
+		wantFeed     int
+		wantFeedDots int
+		wantBack     int
+		wantEnd      bool
+	}{
+		{"default", PrintConfig{}, 1, 0, 0, false},
+		{"tuned", PrintConfig{FeedLines: 3, FeedDots: 16, BackfeedDots: 120, CutMode: "end"}, 3, 16, 120, true},
+		{"clamped", PrintConfig{FeedLines: 99, FeedDots: 300, BackfeedDots: 99}, 8, 255, 99, false},
+		{"byte ceiling", PrintConfig{BackfeedDots: 300}, 1, 0, 255, false},
+		{"negative", PrintConfig{FeedLines: -2, FeedDots: -2, BackfeedDots: -2}, 1, 0, 0, false},
+		{"case", PrintConfig{CutMode: " END "}, 1, 0, 0, true},
+	}
+	for _, c := range cases {
+		if got := c.print.printFeedLines(); got != c.wantFeed {
+			t.Errorf("%s: feed %d, want %d", c.name, got, c.wantFeed)
+		}
+		if got := c.print.printFeedDots(); got != c.wantFeedDots {
+			t.Errorf("%s: feed dots %d, want %d", c.name, got, c.wantFeedDots)
+		}
+		if got := c.print.printBackfeedDots(); got != c.wantBack {
+			t.Errorf("%s: backfeed %d, want %d", c.name, got, c.wantBack)
+		}
+		if got := c.print.printCutAtEnd(); got != c.wantEnd {
+			t.Errorf("%s: cut end %t, want %t", c.name, got, c.wantEnd)
+		}
+	}
+}
+
 // A config written before the print object must keep working: the old name
 // and copy count are inherited, and the width is rounded to whole bytes.
 func TestLoadConfigPrintFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	body := `{"mock":true,"printer":{"name":"  EPSON TM-T82  ","width":48,"copies":2},` +
-		`"print":{"faskes":"  Puskesmas Lerep  ","width_dots":383}}`
+		`"print":{"faskes":"  Puskesmas Lerep  ","width_dots":383,` +
+		`"feed_lines":3,"feed_dots":16,"backfeed_dots":120,"cut_mode":" END "}}`
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -566,6 +838,10 @@ func TestLoadConfigPrintFallback(t *testing.T) {
 	}
 	if cfg.Print.Copies != 2 {
 		t.Errorf("copies %d, want the legacy 2", cfg.Print.Copies)
+	}
+	if cfg.Print.FeedLines != 3 || cfg.Print.FeedDots != 16 ||
+		cfg.Print.BackfeedDots != 120 || cfg.Print.CutMode != "end" {
+		t.Errorf("job options = %+v, want 3/16/120/end", cfg.Print)
 	}
 }
 
@@ -656,15 +932,29 @@ func TestStaffMenuShowsPrinterState(t *testing.T) {
 
 	t.Run("configured", func(t *testing.T) {
 		a := testApp()
+		a.cfg.Print.Puskesmas = "Puskesmas Lerep"
 		a.prn = &fakePrinter{name: "EPSON TM-T82"}
 		tt := newTester(a)
 		clickAll(t, tt, "Petugas")
 		if !tt.HasText("EPSON TM-T82") {
 			t.Errorf("menu should name the printer, texts: %q", tt.Texts())
 		}
+		if !tt.HasText("Header: Puskesmas Lerep") {
+			t.Errorf("menu should show the loaded header, texts: %q", tt.Texts())
+		}
 		clickAll(t, tt, "Tes cetak")
 		if !tt.HasText("Terkirim ke") {
 			t.Errorf("menu should report the result, texts: %q", tt.Texts())
+		}
+	})
+
+	t.Run("header missing", func(t *testing.T) {
+		a := testApp()
+		a.prn = &fakePrinter{name: "EPSON TM-T82"}
+		tt := newTester(a)
+		clickAll(t, tt, "Petugas")
+		if !tt.HasText("Header: PUSKESMAS (isi print.puskesmas)") {
+			t.Errorf("menu should warn about the empty header, texts: %q", tt.Texts())
 		}
 	})
 }

@@ -38,7 +38,16 @@ type cardData struct {
 	BirthDate   string
 	Age         string
 	NoRM        string
-	// Guarantor is "BPJS", "BPJS (nonaktif)", "UMUM", or empty in blank mode.
+	// Alamat is the domicile address from patients.alamat. It is shown only
+	// on the detail card, never on the compact queue-only card.
+	Alamat string
+	// ShowLocation is print.show_lokasi. The location value is always mapped
+	// so the row can be switched back on, but it is only drawn when this is
+	// true. Default false.
+	ShowLocation bool
+	// Guarantor is the raw patient.jenis_pasien (for example "BPJS NON PBI
+	// FASKES LUAR"), with a NONAKTIF note when BPJS is inactive. It falls
+	// back to bpjs.jenis_peserta, then BPJS/UMUM.
 	Guarantor  string
 	Waiting    int
 	Blank      bool
@@ -69,27 +78,19 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 	c.Registered = res.SudahTerdaftar
 	c.Blank = res.Mode == "blank"
 
-	// LOKASI is the BPJS faskes name (Puskesmas Induk, PKD Keji, ...). When
-	// the patient has no BPJS provider, the configured poscheck id is the
-	// fallback staff asked for.
-	if res.BPJS != nil {
-		c.Location = strings.TrimSpace(res.BPJS.NamaProvider)
-	}
+	// LOKASI is the server's poscheck name (Puskesmas Induk, PKD Keji, ...).
+	// The BPJS provider is not a location and must not be used here.
+	c.Location = strings.TrimSpace(res.Lokasi)
 	if c.Location == "" && cfg != nil {
 		c.Location = strings.TrimSpace(cfg.PoscheckID)
 	}
 
-	// The header must show the real faskes, not just PUSKESMAS. A deployment
-	// may override it; otherwise use the BPJS provider name, then the
-	// server's location name. The renderer keeps PUSKESMAS as the last resort.
+	// The header is local deployment data only. Never use the BPJS provider
+	// name: the server's `bpjs.nama_provider` is the faskes that issued the
+	// BPJS card, not this puskesmas.
 	if cfg != nil {
-		c.Faskes = cfg.printFaskes()
-	}
-	if c.Faskes == "" && res.BPJS != nil {
-		c.Faskes = strings.TrimSpace(res.BPJS.NamaProvider)
-	}
-	if c.Faskes == "" {
-		c.Faskes = strings.TrimSpace(res.Lokasi)
+		c.Faskes = cfg.printPuskesmas()
+		c.ShowLocation = cfg.Print.ShowLokasi
 	}
 	if c.Faskes == "" {
 		c.Faskes = "PUSKESMAS"
@@ -100,12 +101,13 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 		c.BirthDate = formatCardDate(res.Patient.TanggalLahir, time.Time{})
 		c.Age = ageText(res.Patient.TanggalLahir, res.Queue.Tanggal, now)
 		c.NoRM = formatRM(res.Patient.NoRM)
+		c.Alamat = strings.TrimSpace(res.Patient.Alamat)
 	}
 
 	if c.Blank {
 		// A new patient has no data yet. The compact card deliberately has
 		// no patient section at all; identity is completed at the counter.
-		c.PatientName, c.BirthDate, c.Age, c.NoRM, c.Guarantor = "", "", "", "", ""
+		c.PatientName, c.BirthDate, c.Age, c.NoRM, c.Alamat, c.Guarantor = "", "", "", "", "", ""
 	} else {
 		c.Guarantor = guaranteeOf(res.Patient, res.BPJS)
 	}
@@ -122,9 +124,9 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 // sampleCard is the card printed by the staff "Tes cetak" button. It uses
 // the same layout as a real card but is marked CONTOH on both sheets.
 func sampleCard(cfg *Config, now time.Time) cardData {
-	return cardData{
+	c := cardData{
 		Code:        "A017",
-		Faskes:      cfg.printFaskes(),
+		Faskes:      cfg.printPuskesmas(),
 		Room:        "Poli Umum",
 		Doctor:      "dr. Contoh Nama",
 		Location:    "Puskesmas Induk",
@@ -134,27 +136,54 @@ func sampleCard(cfg *Config, now time.Time) cardData {
 		PatientName: "SUPARMAN WIJAYA",
 		BirthDate:   "12 Mei 1948",
 		Age:         "78 tahun",
-		NoRM:        "00-12-345",
-		Guarantor:   "BPJS",
+		NoRM:        "0012345",
+		Alamat:      "Dusun Keji RT 02 RW 03, Desa Keji",
+		Guarantor:   "BPJS NON PBI FASKES LUAR",
 		Waiting:     3,
 		Sample:      true,
 		PrintedAt:   now,
 		Variant:     variantDetail,
 	}
+	if cfg != nil {
+		c.ShowLocation = cfg.Print.ShowLokasi
+	}
+	return c
 }
 
-// guaranteeOf follows the BPJS data already fetched by the server at lookup
-// or queue time. A new patient is UMUM; an existing BPJS patient whose card is
-// inactive keeps the BPJS label with a note, so staff can see why it failed.
+// guaranteeOf prefers the raw patient type from SIMPUS, because that is what
+// staff read at the counter: "BPJS NON PBI FASKES LUAR", not just "BPJS". The
+// BPJS API's jenis_peserta is a fallback for older queue payloads, and the
+// final BPJS/UMUM values keep a card useful when neither source is present.
 func guaranteeOf(p *Patient, b *BPJSStatus) string {
+	jenis := ""
+	if p != nil {
+		jenis = strings.TrimSpace(p.JenisPasien)
+	}
+	if jenis == "" && b != nil {
+		jenis = strings.TrimSpace(b.JenisPeserta)
+	}
+
 	isBPJS := (p != nil && p.IsBPJS) || (b != nil && b.IsBPJS)
-	if !isBPJS {
-		return "UMUM"
+	if jenis == "" {
+		if !isBPJS {
+			return "UMUM"
+		}
+		jenis = "BPJS"
 	}
-	if b != nil && b.Aktif != nil && !*b.Aktif {
-		return "BPJS (nonaktif)"
+	if bpjsInactive(p, b) {
+		return jenis + " (NONAKTIF)"
 	}
-	return "BPJS"
+	return jenis
+}
+
+// bpjsInactive is true only when the BPJS check ran and said the card is
+// inactive. A patient without BPJS participation never gets the note, even if
+// a status object happens to be present.
+func bpjsInactive(p *Patient, b *BPJSStatus) bool {
+	if b == nil || b.Aktif == nil || *b.Aktif {
+		return false
+	}
+	return (p != nil && p.IsBPJS) || b.IsBPJS
 }
 
 var monthID = [...]string{
@@ -267,23 +296,13 @@ func ageText(dob, queueDate string, now time.Time) string {
 	return fmt.Sprintf("%d tahun", years)
 }
 
-// formatRM groups a medical record number for reading: 2-2-rest, so
-// 000123 becomes 00-01-23 and 0012345 becomes 00-12-345.
+// formatRM keeps only the digits. Staff asked for the plain number on the
+// card: 0012345, not the old 00-12-345 grouping.
 func formatRM(s string) string {
-	digits := strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
 			return r
 		}
 		return -1
 	}, s)
-	if digits == "" {
-		return ""
-	}
-	var parts []string
-	for len(digits) > 3 {
-		parts = append(parts, digits[:2])
-		digits = digits[2:]
-	}
-	parts = append(parts, digits)
-	return strings.Join(parts, "-")
 }

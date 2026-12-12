@@ -40,7 +40,12 @@ func testLogger(t *testing.T) *Logger {
 
 func printTestConfig(apiKey string) *Config {
 	return &Config{
-		Print:       PrintConfig{PrinterName: "FAKE", WidthDots: 384, Copies: 1},
+		Print: PrintConfig{
+			PrinterName: "FAKE",
+			Puskesmas:   "UPTD PUSKESMAS LEREP",
+			WidthDots:   384,
+			Copies:      1,
+		},
 		PrintServer: PrintServerConfig{Addr: ":8081", APIKey: apiKey},
 	}
 }
@@ -51,10 +56,12 @@ func printQueueResult(code string) *QueueResult {
 		Patient: &Patient{
 			NoRM:         "000123",
 			Nama:         "Suparman",
+			Alamat:       "Dusun Keji RT 02 RW 03, Desa Keji",
 			TanggalLahir: "1948-05-12",
+			JenisPasien:  "BPJS NON PBI FASKES LUAR",
 			IsBPJS:       true,
 		},
-		BPJS:   &BPJSStatus{IsBPJS: true, NamaProvider: "Puskesmas Induk"},
+		BPJS:   &BPJSStatus{IsBPJS: true, NamaProvider: "Lerep"},
 		Poli:   Poli{ID: "1", Nama: "Poli Umum", Prefix: "A"},
 		Dokter: Doctor{KodeDokter: "D1", NamaDokter: "dr. Contoh"},
 		Queue: Queue{
@@ -149,6 +156,27 @@ func TestPrintServerPrintsCard(t *testing.T) {
 	}
 	if result.Kode != "A001" || result.RowsChanged != 1 || result.Printer != "tercetak" {
 		t.Fatalf("print result = %+v", result)
+	}
+}
+
+func TestPrintServerAcceptsDetailedPatientFields(t *testing.T) {
+	prn := &fakePrintTarget{}
+	s := newPrintServer(printTestConfig("secret"), testLogger(t), prn)
+
+	body := `{"kode":"A001","queue":{` +
+		`"mode":"registration",` +
+		`"patient":{"no_rm":"000123","nama":"Suparman","alamat":"Dusun Keji",` +
+		`"jenis_pasien":"BPJS NON PBI FASKES LUAR","is_bpjs":true},` +
+		`"poli":{"id":"1","nama":"Poli Umum","prefix":"A"},` +
+		`"dokter":{"kode_dokter":"D1","nama_dokter":"dr. Contoh"},` +
+		`"antrian":{"kode":"A001","tanggal":"2026-12-02","waktu":"2026-12-02 08:14:32"},` +
+		`"lokasi":"Puskesmas Induk","dry_run":false,"sudah_terdaftar":false}}`
+	rec := printServerRequest(t, s, http.MethodPost, "/api/print", "secret", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if prn.calls != 1 {
+		t.Fatalf("printer calls = %d, want 1", prn.calls)
 	}
 }
 
@@ -307,7 +335,7 @@ func TestPrintServerCardMatchesKiosk(t *testing.T) {
 	// The card must come from the same renderer the kiosk uses: same input,
 	// same bytes as a direct encodeCardJob call.
 	card := cardFromQueue(printQueueResult("A001"), printTestConfig("secret"), fixed)
-	want := encodeCardJob(card, s.opts)
+	want := encodeCardJob(card, s.opts, s.job)
 	if len(prn.jobs) != 1 || string(prn.jobs[0]) != string(want) {
 		t.Fatalf("printed job differs from kiosk rendering")
 	}
