@@ -62,8 +62,9 @@ func kioskOptions(cfg *Config, view func(*ui.Context)) mygo.WindowOptions {
 	// means leaving full screen without going through the staff dialog; in
 	// window mode the Petugas button already provides that.
 	opts.DisableFullScreen = true
-	// Theme background color, so there is no white flash before the first frame.
-	opts.BackgroundColor = "#f2ecbc"
+	// Theme background color, so there is no flash of another color before
+	// the first frame.
+	opts.BackgroundColor = themeBackground(cfg.Theme)
 	return opts
 }
 

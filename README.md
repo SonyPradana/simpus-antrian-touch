@@ -47,6 +47,7 @@ Copy-Item config.example.json config.json
 | `api_key` | the server's `APM_API_KEY` value (header `x-api-key`) |
 | `poscheck_id` | poscheck id; the server fetches the name of its location |
 | `petugas_id` | id of the registration staff member recorded in `visits` |
+| `theme` | screen palette: `lotus-terang` (default, bright Lotus) or `lotus` (previous look). Empty or unknown values fall back to the default |
 | `mock` | `true` uses invented data in memory, without a server |
 | `dry_run` | `true` = the server computes the number without writing to the database. The example file ships with `true` so a fresh install never writes; set it to `false` once the kiosk is ready to issue real queue numbers |
 | `windowed` | `true` = a normal window that can be closed. Development only |
@@ -418,11 +419,11 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Sim
 | Screen | Content | Action |
 |---|---|---|
 | 1. Start | two buttons: has identity / new patient | goes to screen 2 or straight to screen 4 (`mode=blank`) |
-| 2. Identity | one box: RM number / NIK / BPJS number + numeric keyboard | `POST /apm/lookup` (`pcare=false`) |
-| 3. Confirmation | name, RM no., address, BPJS status | "Bukan Saya" goes back, or continue |
-| 4. Polyclinic | grid of active polyclinics | `GET /apm/poli` |
+| 2. Identity | one box: RM number / NIK / BPJS number + numeric keyboard in phone layout (1-2-3 on top, 0 at the bottom). Enter in the box searches | `POST /apm/lookup` (`pcare=false`) |
+| 3. Confirmation | name, RM no., birth date + age, address, guarantee from SIMPUS | "Bukan Saya" goes back, or continue |
+| 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon, above a read-only legend | `GET /apm/poli` |
 | 5. Doctor | today's doctors + practice hours + remaining quota | `GET /apm/dokter?poli_id=` |
-| 6. Summary | all choices + BPJS status | `POST /apm/queue` |
+| 6. Summary | all choices + guarantee | `POST /apm/queue` |
 | 7. Number | large queue code, polyclinic, doctor, remaining queue | "Selesai" returns to screen 1 |
 
 Rules that bind the code:
@@ -440,6 +441,17 @@ Rules that bind the code:
   The box accepts digits only: spaces, dots, and hyphens are stripped, so a
   number pasted from WhatsApp comes in clean. The box is an ordinary text
   input, so `Ctrl+V` (paste) and `Ctrl+C` (copy) work without extra buttons.
+  It has focus when the screen opens, and Enter searches when the length is
+  valid — the same rule as the Cari button.
+- **Batal** sits at the far left of the same bottom action bar on every flow
+  screen. One tap returns to the start and discards the half-finished session;
+  **Kembali** is beside it and keeps the identity so one wrong digit can be
+  fixed without starting over.
+- **Cluster icons are display-only.** The polyclinic screen matches the
+  server's service name (`klaster 3`, `ibu`, `anak`, `remaja`, `gigi`, `pkg`)
+  to one embedded line icon; an unknown name gets a neutral icon. The icon
+  never changes the poli ID, order, or the request sent. The legend above the
+  grid is text, not a control.
 - Queue mode is never guessed: `ModeForLookup` (`api.go`) translates the
   server's lookup table. `existing_active` → `registration`,
   `existing_inactive`/`new` → `blank`, `existing_bpjs_unknown` → follows
@@ -525,9 +537,11 @@ with `tt.Advance`.
 | `preview.go` | `preview` command: PNG output without a printer |
 | `pdf.go` | minimal paper-width PDF writer for print testing |
 | `log.go` | daily log `log/kiosk-YYYY-MM-DD.log` |
-| `theme.go` | Kanagawa Lotus palette |
-| `keypad.go` | on-screen numeric keyboard |
+| `theme.go` | theme registry: bright Lotus (default) + previous Lotus, 7:1 contrast test |
+| `icons.go` | embedded cluster icons + name-to-icon mapping (`poliIcon`) |
+| `keypad.go` | on-screen numeric keyboard in phone layout |
 | `assets/fonts/` | Archivo Black + IBM Plex Sans TTF and their OFL license texts, embedded at build time |
+| `assets/icons/` | line icons for Klaster 2, Klaster 3, Lintas Klaster, PKG, and the neutral fallback, embedded at build time |
 
 Network data never touches state from another goroutine: results are installed
 through `Window.Update`, and answers that arrive after the patient has left are

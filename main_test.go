@@ -118,8 +118,10 @@ func TestIdleReset(t *testing.T) {
 		t.Errorf("warning appeared too early, texts: %q", tt.Texts())
 	}
 
-	// Second 100: still on screen, countdown visible.
-	tt.Advance(time.Second)
+	// A little after second 100: still on screen, countdown visible. One
+	// extra second keeps the test independent of the frame clock, which can
+	// trail the tester's clock while the text input's caret repaints.
+	tt.Advance(2 * time.Second)
 	if a.screen != screenIdentify {
 		t.Fatalf("reset too early: screen %d", a.screen)
 	}
@@ -127,13 +129,13 @@ func TestIdleReset(t *testing.T) {
 		t.Errorf("time warning is not shown, texts: %q", tt.Texts())
 	}
 
-	// Last second before reset.
-	tt.Advance(19 * time.Second)
+	// Still before the reset, even though the warning is showing.
+	tt.Advance(17 * time.Second)
 	if a.screen != screenIdentify {
 		t.Fatalf("reset too early: screen %d", a.screen)
 	}
 
-	tt.Advance(2 * time.Second)
+	tt.Advance(3 * time.Second)
 	if a.screen != screenHome {
 		t.Errorf("screen %d after 121 seconds, want home", a.screen)
 	}
@@ -295,6 +297,181 @@ func TestStaffDialogHidesWindowModeWhenWindowed(t *testing.T) {
 	if !tt.HasText("Menu Petugas") {
 		t.Error("staff dialog is gone")
 	}
+}
+
+// The identity box has focus from the start, so a patient or staff member with
+// a keyboard can type a number and press Enter instead of aiming at Cari.
+func TestEnterStartsSearch(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS")
+	tt.Type("123456")
+	tt.Key(0, ui.KeyEnter)
+
+	if a.screen != screenConfirm {
+		t.Fatalf("screen %d, want confirm after Enter with 6 digits (err %q)", a.screen, a.errMsg)
+	}
+	if a.digits != "123456" {
+		t.Errorf("digits %q, want the typed number", a.digits)
+	}
+}
+
+// Enter must follow the same rule as Cari: an identity length that matches no
+// type does not reach the server.
+func TestEnterDoesNotSearchInvalidLength(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS")
+	tt.Type("1234567")
+	tt.Key(0, ui.KeyEnter)
+
+	if a.screen != screenIdentify {
+		t.Fatalf("screen %d, want identify: 7 digits are not an identity", a.screen)
+	}
+}
+
+// Batal is one tap back to the start, from any step in the flow, and it throws
+// away a half-finished identity.
+func TestCancelResetsFromFlow(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3")
+	clickAll(t, tt, "Batal")
+	if a.screen != screenHome {
+		t.Fatalf("screen %d, want home after Batal", a.screen)
+	}
+	if a.digits != "" {
+		t.Errorf("digits %q, want empty after Batal", a.digits)
+	}
+
+	// Same from the confirmation screen, after a successful lookup.
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6", "Cari")
+	if a.screen != screenConfirm {
+		t.Fatalf("screen %d, want confirm", a.screen)
+	}
+	clickAll(t, tt, "Batal")
+	if a.screen != screenHome {
+		t.Fatalf("screen %d, want home after Batal on confirm", a.screen)
+	}
+}
+
+// Back from confirmation keeps the number so the patient can fix one digit
+// instead of starting over.
+func TestBackFromConfirmKeepsDigits(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6", "Cari")
+	clickAll(t, tt, "Bukan Saya")
+
+	if a.screen != screenIdentify {
+		t.Fatalf("screen %d, want identify", a.screen)
+	}
+	if a.digits != "123456" {
+		t.Errorf("digits %q, want the number kept", a.digits)
+	}
+
+	// The kept number can be sent again without retyping.
+	clickAll(t, tt, "Cari")
+	if a.screen != screenConfirm {
+		t.Fatalf("screen %d, want confirm after Cari", a.screen)
+	}
+}
+
+// An existing patient who backs out of the polyclinic list returns to the
+// confirmation screen, not to a blank identity box.
+func TestBackFromPoliKeepsIdentity(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6", "Cari", "Ya, Ini Saya")
+	if a.screen != screenPoli {
+		t.Fatalf("screen %d, want poli", a.screen)
+	}
+	clickAll(t, tt, "Kembali")
+	if a.screen != screenConfirm {
+		t.Fatalf("screen %d, want confirm: identity is still in use", a.screen)
+	}
+	if !tt.HasText("Pasien Contoh") {
+		t.Errorf("confirmation lost the patient, texts: %q", tt.Texts())
+	}
+}
+
+// The confirmation screen shows the guarantee stored in SIMPUS, not the
+// unverified-BPJS message that used to appear when pcare=false.
+func TestConfirmationShowsDatabaseGuarantee(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6", "Cari")
+
+	if !tt.HasText("Jaminan Kesehatan") {
+		t.Errorf("guarantee label is missing, texts: %q", tt.Texts())
+	}
+	if !tt.HasText("BPJS NON PBI FASKES LUAR") {
+		t.Errorf("guarantee from the patient record is missing, texts: %q", tt.Texts())
+	}
+	if tt.HasText("BPJS belum") {
+		t.Errorf("the old unverified-BPJS text is still shown, texts: %q", tt.Texts())
+	}
+}
+
+// Batal and the primary action sit in the same place on every screen: Batal
+// far left, primary far right, with a large gap between them.
+func TestActionBarHasConsistentPlace(t *testing.T) {
+	a := testApp()
+	tt := ui.NewTester(a.view, 1024, 768)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS")
+	identCancel, ok := tt.Find("Batal")
+	if !ok {
+		t.Fatal("Batal is missing on the identity screen")
+	}
+	identPrimary, ok := tt.Find("Cari")
+	if !ok {
+		t.Fatal("Cari is missing on the identity screen")
+	}
+
+	clickAll(t, tt, "1", "2", "3", "4", "5", "6", "Cari")
+	confirmCancel, ok := tt.Find("Batal")
+	if !ok {
+		t.Fatal("Batal is missing on the confirmation screen")
+	}
+	confirmBack, ok := tt.Find("Bukan Saya")
+	if !ok {
+		t.Fatal("Bukan Saya is missing on the confirmation screen")
+	}
+	confirmPrimary, ok := tt.Find("Ya, Ini Saya")
+	if !ok {
+		t.Fatal("Ya, Ini Saya is missing on the confirmation screen")
+	}
+
+	if abs(identCancel.X-confirmCancel.X) > 2 || abs(identCancel.Y-confirmCancel.Y) > 2 {
+		t.Errorf("Batal moved between screens: identity %+v, confirm %+v", identCancel, confirmCancel)
+	}
+	if abs(identCancel.Y-confirmBack.Y) > 2 {
+		t.Errorf("Batal and back are not on the same row: %+v vs %+v", identCancel, confirmBack)
+	}
+	if identCancel.X >= identPrimary.X {
+		t.Errorf("Batal is not left of the primary action: %+v vs %+v", identCancel, identPrimary)
+	}
+	if confirmPrimary.X <= confirmBack.X+confirmBack.W {
+		t.Errorf("primary action is not right of the secondary action: %+v vs %+v", confirmPrimary, confirmBack)
+	}
+	gap := identPrimary.X - (identCancel.X + identCancel.W)
+	if gap < 160 {
+		t.Errorf("Batal is too close to the primary action: gap %.0f", gap)
+	}
+}
+
+func abs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // Staff with a keyboard can use Ctrl+Alt+Q, without touching the screen.

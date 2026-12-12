@@ -48,6 +48,7 @@ func (m *mockAPI) Lookup(_ context.Context, identType, value string, _ bool) (*L
 				Alamat:       "Dusun Contoh",
 				Desa:         "Desa Contoh",
 				TanggalLahir: "1970-01-01",
+				JenisPasien:  "BPJS NON PBI FASKES LUAR",
 				IsBPJS:       true,
 			},
 			BPJS: &BPJSStatus{IsBPJS: true, Terverifikasi: true, Aktif: &aktif, NoKartu: "0000000000001"},
