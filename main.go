@@ -608,9 +608,10 @@ func main() {
 	if cfg.Print.printCutAtEnd() {
 		cut = "end"
 	}
-	lg.Event("kartu: header=%q printer=%q lebar=%d feed=%d backfeed=%d potong=%s lokasi=%t",
+	lg.Event("kartu: header=%q printer=%q lebar=%d feed=%d feeddots=%d backfeed=%d potong=%s lokasi=%t",
 		header, cfg.Print.PrinterName, cfg.Print.printWidthDots(),
-		cfg.Print.printFeedLines(), cfg.Print.printBackfeedDots(), cut, cfg.Print.ShowLokasi)
+		cfg.Print.printFeedLines(), cfg.Print.printFeedDots(),
+		cfg.Print.printBackfeedDots(), cut, cfg.Print.ShowLokasi)
 
 	var api apiClient = NewClient(cfg.ServerURL, cfg.APIKey)
 	if cfg.Mock {

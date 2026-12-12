@@ -55,8 +55,9 @@ Copy-Item config.example.json config.json
 | `print.faskes` | legacy name for `print.puskesmas`, kept so an older `config.json` keeps its header |
 | `print.width_dots` | printable width in dots, matching the head. Default and this kiosk: `384` |
 | `print.copies` | number of two-sheet sets. Default 1 |
-| `print.feed_lines` | blank lines fed before each cut, 1–8. Default 1. Raise it when the cutter clips the last printed row |
-| `print.backfeed_dots` | reverse-feed dots before a sheet, 0–255. Default 0 (off); this POS-80C needs about `136` for its 1.7 cm head-to-cutter gap. Only for printers that support reverse feed |
+| `print.feed_lines` | legacy bottom feed in lines, 1-8. Used only when `feed_dots` is 0 |
+| `print.feed_dots` | exact bottom feed in dots before a cut. `16` = 2 mm at 203 dpi. Overrides `feed_lines` |
+| `print.backfeed_dots` | reverse-feed dots before a sheet, 0-255. Default 0 (off); this POS-80C uses `120` (15 mm) of its 17 mm head-to-cutter gap. Only for printers that support reverse feed |
 | `print.cut_mode` | `each` (default) cuts after every sheet; `end` cuts once after the staff sheet |
 | `print.show_lokasi` | `true` prints the `LOKASI` row. Default `false`: the row is hidden but the value is still read, so it can be switched back on without a rebuild |
 | `print_server.addr` | listen address of the print API, for example `:8081`. Empty = print server off, which is the default |
@@ -132,7 +133,8 @@ sheet, a cut, the staff sheet, a cut.
   "width_dots": 384,
   "copies": 1,
   "feed_lines": 1,
-  "backfeed_dots": 136,
+  "feed_dots": 16,
+  "backfeed_dots": 120,
   "cut_mode": "each",
   "show_lokasi": false
 }
@@ -193,25 +195,29 @@ issued the BPJS card, not this puskesmas, so it is never used as the header.
 Two different margins are in play, and only one of them belongs to the app:
 
 - **Top blank after a cut** is the physical distance from the print head to the
-  cutter blade. On this POS-80C the measured gap is **1.7 cm**, so the paper
-  always stops with that blank above the card. The app can only pull the paper
-  back towards the head before it prints. One millimetre is 8 dots at 203 dpi,
-  so 17 mm is **136 dots**; `print.backfeed_dots: 136` is the starting value.
-  Options, best first:
-  1. `print.backfeed_dots`: the app sends `ESC K n` before each sheet to pull
-     the paper back towards the head. Start at `136`, then adjust in steps of 8
-     (1 mm). The range is 0–255.
-  2. The printer utility's own paper-saving setting. On POS-80 tooling it is
-     under **Advanced Settings → Reduction Of Excessive Top Margin** (and
-     *Bottom Margin*). This is firmware, so it holds for every job and does not
-     depend on reverse feed.
-  If `136` changes nothing at all, that clone ignores `ESC K`; use the utility
-  setting instead of raising the number further. Reverse feed is noisy and some
-  clones clamp it to a few millimetres, so a value beyond the mechanism limit
-  is ignored by the printer itself.
-- **Bottom blank before a cut** is what the app feeds. The old build fed four
-  lines (about 15 mm); `print.feed_lines` now defaults to `1`. Raise it to 2–4
-  only if the cutter starts slicing the last printed row.
+  cutter blade. On this POS-80C the measured gap is **17 mm**. The app cannot
+  move the cutter, but it can pull the paper back before printing. One
+  millimetre is 8 dots at 203 dpi, so the configured **120 dots = 15 mm**
+  leaves about **2 mm** of top margin, which is the useful setting here.
+  1. `print.backfeed_dots` sends `ESC K n` before each sheet. `120` is the
+     calibrated value; change it in steps of 8 (1 mm) if needed.
+  2. The printer utility's own setting is under **Advanced Settings →
+     Reduction Of Excessive Top Margin** (and *Bottom Margin*). This is
+     firmware, so it holds for every job.
+  If `120` changes nothing at all, that clone ignores `ESC K`; use the utility
+  instead of raising the number further.
+- **Bottom blank before a cut** is what the app feeds, and it counts toward the
+  paper budget. The measured card is **101 mm from the cut edge to the last
+  printed row**; **104 mm is the hard maximum**. The detail raster is 791 dots
+  (98.9 mm), so 2 mm top + 98.9 mm card + 2 mm bottom is about **102.9 mm**.
+  Use `print.feed_dots: 16`; `print.feed_lines` is only the legacy fallback.
+  If the cutter clips the last row, raise `feed_dots` by 8 at a time but keep
+  `top + raster + feed` at or below 832 dots (104 mm).
+
+The sample card used by **Tes cetak** no longer adds the extra
+`INI TES, BUKAN NOMOR ANTRIAN` band; `CONTOH - TES CETAK` is enough. It is now
+the same 791-dot height as a real detail card, so a test print exercises the
+same paper length as production.
 
 Because the top gap comes from the hardware, a test print is the only way to
 calibrate it: measure the blank above the card, then change `backfeed_dots` by

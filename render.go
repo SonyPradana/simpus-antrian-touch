@@ -728,10 +728,6 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		l.bandLines([]string{"MODE UJI", "TIDAK TERSIMPAN DI SIMPUS"}, 20)
 		l.gap(8)
 	}
-	if c.Sample {
-		l.bandLines([]string{"INI TES, BUKAN NOMOR ANTRIAN"}, 20)
-		l.gap(8)
-	}
 	if c.Registered {
 		l.centeredLine("SUDAH TERDAFTAR HARI INI", 20)
 		l.gap(6)

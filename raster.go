@@ -21,6 +21,15 @@ func escFeed(lines int) []byte {
 	return []byte{0x1B, 0x64, byte(lines)}
 }
 
+// escFeedDots feeds n dots before a cut (ESC J n). It is used instead of
+// escFeed when the bottom margin must be exact: 8 dots = 1 mm at 203 dpi.
+func escFeedDots(dots int) []byte {
+	if dots < 0 {
+		dots = 0
+	}
+	return []byte{0x1B, 0x4A, byte(dots)}
+}
+
 // escReverseFeed pulls the paper back n dots (ESC K n). Support varies by
 // printer; it is only sent when backfeed_dots is explicitly enabled. The
 // command carries one byte, so 255 dots is the ceiling. The POS-80 family is
@@ -34,10 +43,11 @@ func escReverseFeed(dots int) []byte {
 }
 
 // cardJobOptions controls the paper handling around the rendered bitmaps, not
-// the bitmaps themselves. FeedLines can be raised when a cutter clips the last
-// printed row; CutAtEnd removes the cut between the patient and staff sheets.
+// the bitmaps themselves. FeedDots, when set, replaces FeedLines for an exact
+// bottom margin; CutAtEnd removes the cut between the patient and staff sheets.
 type cardJobOptions struct {
 	FeedLines    int
+	FeedDots     int
 	BackfeedDots int
 	CutAtEnd     bool
 }
@@ -48,6 +58,12 @@ func (o cardJobOptions) normalized() cardJobOptions {
 	}
 	if o.FeedLines > 8 {
 		o.FeedLines = 8
+	}
+	if o.FeedDots < 0 {
+		o.FeedDots = 0
+	}
+	if o.FeedDots > 255 {
+		o.FeedDots = 255
 	}
 	if o.BackfeedDots < 0 {
 		o.BackfeedDots = 0
@@ -126,6 +142,13 @@ func encodeCardJob(c cardData, opts renderOptions, job cardJobOptions) []byte {
 		}
 		out.Write(encodeRaster(cropPrintable(img, cardMargin, opts.WidthDots)))
 	}
+	writeFeed := func() {
+		if job.FeedDots > 0 {
+			out.Write(escFeedDots(job.FeedDots))
+			return
+		}
+		out.Write(escFeed(job.FeedLines))
+	}
 
 	writeSheet(patient)
 	if job.CutAtEnd {
@@ -133,11 +156,11 @@ func encodeCardJob(c cardData, opts renderOptions, job cardJobOptions) []byte {
 		// the head: only the first sheet follows a cut in this mode.
 		job.BackfeedDots = 0
 	} else {
-		out.Write(escFeed(job.FeedLines))
+		writeFeed()
 		out.Write(escCut)
 	}
 	writeSheet(staff)
-	out.Write(escFeed(job.FeedLines))
+	writeFeed()
 	out.Write(escCut)
 	return out.Bytes()
 }

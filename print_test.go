@@ -462,6 +462,33 @@ func TestDetailCardHeightBudget(t *testing.T) {
 	}
 }
 
+// The paper budget is measured from the cut edge: 101 mm is the optimal
+// length to the last printed row (808 dots), and 104 mm (832 dots) is the
+// hard maximum including the bottom feed. With the configured 15 mm backfeed
+// the remaining top blank is 2 mm (16 dots); the bottom feed is 2 mm too.
+func TestCardLengthBudget(t *testing.T) {
+	const (
+		topMarginDots = 16
+		feedDots      = 16
+		optimalDots   = 101 * 8
+		maxDots       = 104 * 8
+	)
+	opts := renderOptions{WidthDots: 384}
+
+	real := cardFromQueue(ticketResult(), &Config{}, time.Now())
+	sample := sampleCard(&Config{}, time.Now())
+
+	for name, c := range map[string]cardData{"detail": real, "sample": sample} {
+		h := renderCard(c, sheetPatient, opts).Image.Bounds().Dy()
+		if got := topMarginDots + h; got > optimalDots {
+			t.Errorf("%s: cut edge to last row %d dots, want <= %d (101 mm)", name, got, optimalDots)
+		}
+		if got := topMarginDots + h + feedDots; got > maxDots {
+			t.Errorf("%s: paper length %d dots, want <= %d (104 mm)", name, got, maxDots)
+		}
+	}
+}
+
 func TestRenderCompactOmitsPatientData(t *testing.T) {
 	c := cardFromQueue(ticketResult(), &Config{}, time.Now())
 	opts := renderOptions{WidthDots: 384}
@@ -535,7 +562,6 @@ func TestRenderSampleAndDryRunMarked(t *testing.T) {
 
 	for _, want := range []string{
 		"CONTOH - TES CETAK",
-		"INI TES, BUKAN NOMOR ANTRIAN",
 		"MODE UJI",
 		"TIDAK TERSIMPAN DI SIMPUS",
 	} {
@@ -602,6 +628,16 @@ func TestEncodeCardJobCutAndFeedOptions(t *testing.T) {
 		}
 	})
 
+	t.Run("feed dots replace lines", func(t *testing.T) {
+		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, FeedDots: 16})
+		if n := bytes.Count(job, escFeedDots(16)); n != 2 {
+			t.Errorf("16-dot feed sequences %d, want 2", n)
+		}
+		if n := bytes.Count(job, escFeed(1)); n != 0 {
+			t.Errorf("legacy line feed sequences %d, want 0 when feed_dots is set", n)
+		}
+	})
+
 	t.Run("backfeed", func(t *testing.T) {
 		job := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, BackfeedDots: 32})
 		if n := bytes.Count(job, escReverseFeed(32)); n != 2 {
@@ -626,6 +662,11 @@ func TestEncodeCardJobCutAndFeedOptions(t *testing.T) {
 		ceiling := encodeCardJob(c, opts, cardJobOptions{FeedLines: 1, BackfeedDots: 300})
 		if n := bytes.Count(ceiling, escReverseFeed(255)); n != 2 {
 			t.Errorf("clamped 255-dot backfeed sequences %d, want 2", n)
+		}
+
+		feedCeiling := encodeCardJob(c, opts, cardJobOptions{FeedDots: 300})
+		if n := bytes.Count(feedCeiling, escFeedDots(255)); n != 2 {
+			t.Errorf("clamped 255-dot feed sequences %d, want 2", n)
 		}
 	})
 }
@@ -741,22 +782,26 @@ func TestPrintConfigNormalises(t *testing.T) {
 
 func TestPrintJobConfigDefaultsAndClamps(t *testing.T) {
 	cases := []struct {
-		name     string
-		print    PrintConfig
-		wantFeed int
-		wantBack int
-		wantEnd  bool
+		name         string
+		print        PrintConfig
+		wantFeed     int
+		wantFeedDots int
+		wantBack     int
+		wantEnd      bool
 	}{
-		{"default", PrintConfig{}, 1, 0, false},
-		{"tuned", PrintConfig{FeedLines: 3, BackfeedDots: 32, CutMode: "end"}, 3, 32, true},
-		{"clamped", PrintConfig{FeedLines: 99, BackfeedDots: 99}, 8, 99, false},
-		{"byte ceiling", PrintConfig{BackfeedDots: 300}, 1, 255, false},
-		{"negative", PrintConfig{FeedLines: -2, BackfeedDots: -2}, 1, 0, false},
-		{"case", PrintConfig{CutMode: " END "}, 1, 0, true},
+		{"default", PrintConfig{}, 1, 0, 0, false},
+		{"tuned", PrintConfig{FeedLines: 3, FeedDots: 16, BackfeedDots: 120, CutMode: "end"}, 3, 16, 120, true},
+		{"clamped", PrintConfig{FeedLines: 99, FeedDots: 300, BackfeedDots: 99}, 8, 255, 99, false},
+		{"byte ceiling", PrintConfig{BackfeedDots: 300}, 1, 0, 255, false},
+		{"negative", PrintConfig{FeedLines: -2, FeedDots: -2, BackfeedDots: -2}, 1, 0, 0, false},
+		{"case", PrintConfig{CutMode: " END "}, 1, 0, 0, true},
 	}
 	for _, c := range cases {
 		if got := c.print.printFeedLines(); got != c.wantFeed {
 			t.Errorf("%s: feed %d, want %d", c.name, got, c.wantFeed)
+		}
+		if got := c.print.printFeedDots(); got != c.wantFeedDots {
+			t.Errorf("%s: feed dots %d, want %d", c.name, got, c.wantFeedDots)
 		}
 		if got := c.print.printBackfeedDots(); got != c.wantBack {
 			t.Errorf("%s: backfeed %d, want %d", c.name, got, c.wantBack)
@@ -773,7 +818,7 @@ func TestLoadConfigPrintFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	body := `{"mock":true,"printer":{"name":"  EPSON TM-T82  ","width":48,"copies":2},` +
 		`"print":{"faskes":"  Puskesmas Lerep  ","width_dots":383,` +
-		`"feed_lines":3,"backfeed_dots":32,"cut_mode":" END "}}`
+		`"feed_lines":3,"feed_dots":16,"backfeed_dots":120,"cut_mode":" END "}}`
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -795,8 +840,9 @@ func TestLoadConfigPrintFallback(t *testing.T) {
 	if cfg.Print.Copies != 2 {
 		t.Errorf("copies %d, want the legacy 2", cfg.Print.Copies)
 	}
-	if cfg.Print.FeedLines != 3 || cfg.Print.BackfeedDots != 32 || cfg.Print.CutMode != "end" {
-		t.Errorf("job options = %+v, want 3/32/end", cfg.Print)
+	if cfg.Print.FeedLines != 3 || cfg.Print.FeedDots != 16 ||
+		cfg.Print.BackfeedDots != 120 || cfg.Print.CutMode != "end" {
+		t.Errorf("job options = %+v, want 3/16/120/end", cfg.Print)
 	}
 }
 

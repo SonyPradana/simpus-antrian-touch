@@ -67,14 +67,20 @@ type PrintConfig struct {
 	WidthDots int `json:"width_dots"`
 	// Copies is how many two-sheet sets are printed. Default 1.
 	Copies int `json:"copies"`
-	// FeedLines is how many lines of paper are fed before each cut. Default
-	// 1. Increase it to 2–4 when the cutter clips the printed content; the
-	// feed is the blank space above the cut.
+	// FeedLines is the legacy bottom feed in lines. It is used only when
+	// FeedDots is 0. Default 1; raise it when the cutter clips the last
+	// printed row.
 	FeedLines int `json:"feed_lines"`
+	// FeedDots is the bottom feed in printer dots before each cut. When set
+	// it replaces FeedLines, so the card length can be kept inside the paper
+	// budget: 8 dots = 1 mm at 203 dpi, so 16 = 2 mm. Default 0 = use
+	// FeedLines.
+	FeedDots int `json:"feed_dots"`
 	// BackfeedDots reverses the paper before a sheet so the leading edge
 	// sits closer to the print head, reducing the blank at the top. Default
-	// 0 = off. Only enable it on printers that support reverse feed; start
-	// at 32 and step up gradually.
+	// 0 = off. On this POS-80C the head-to-cutter gap is 17 mm; 120 dots
+	// (15 mm) leaves about 2 mm of top margin. Only enable it on printers
+	// that support reverse feed.
 	BackfeedDots int `json:"backfeed_dots"`
 	// CutMode is "each" (default) to cut after every sheet, or "end" to cut
 	// once after the staff sheet. "end" removes one hardware margin but the
@@ -150,6 +156,19 @@ func (p *PrintConfig) printFeedLines() int {
 	return p.FeedLines
 }
 
+// printFeedDots is the precise bottom feed before a cut. 0 means "use the
+// legacy FeedLines", so an old config keeps its old paper handling. The byte
+// command ESC J n carries 0–255 dots.
+func (p *PrintConfig) printFeedDots() int {
+	if p == nil || p.FeedDots < 0 {
+		return 0
+	}
+	if p.FeedDots > 255 {
+		return 255
+	}
+	return p.FeedDots
+}
+
 // printBackfeedDots is sent as ESC K n, the reverse-feed command supported by
 // many thermal printers, including the POS-80 family. 0 disables it. The
 // ceiling is a whole byte (255 dots) because the head-to-cutter gap differs by
@@ -177,6 +196,7 @@ func (c *Config) cardJobOptions() cardJobOptions {
 	}
 	return cardJobOptions{
 		FeedLines:    c.Print.printFeedLines(),
+		FeedDots:     c.Print.printFeedDots(),
 		BackfeedDots: c.Print.printBackfeedDots(),
 		CutAtEnd:     c.Print.printCutAtEnd(),
 	}
@@ -283,6 +303,12 @@ func (c *Config) normalize() {
 	}
 	if c.Print.FeedLines > 8 {
 		c.Print.FeedLines = 8
+	}
+	if c.Print.FeedDots < 0 {
+		c.Print.FeedDots = 0
+	}
+	if c.Print.FeedDots > 255 {
+		c.Print.FeedDots = 255
 	}
 	if c.Print.BackfeedDots < 0 {
 		c.Print.BackfeedDots = 0
