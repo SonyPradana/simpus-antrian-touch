@@ -18,9 +18,21 @@ type screenLayout struct {
 	cardPad      float32
 	actionGap    float32
 	contentMax   float32
+
+	windowHeight float32
 }
 
-func layoutFor(t *ui.Theme) screenLayout {
+// Heights of the fixed pieces around the scrolling body. Kept here so the
+// body's available height is computed from the same numbers the layout uses.
+const (
+	headerRowHeight float32 = 37 // title row at FontSize(28) bold
+	dividerHeight   float32 = 1
+	footerHeight    float32 = 44 // Petugas button height
+)
+
+func layoutFor(c *ui.Context) screenLayout {
+	t := c.Theme()
+	_, windowH := c.Size()
 	return screenLayout{
 		pageX:        t.Space(5),   // 40
 		pageY:        t.Space(3.5), // 28
@@ -30,7 +42,27 @@ func layoutFor(t *ui.Theme) screenLayout {
 		cardPad:      t.Space(2.5),
 		actionGap:    t.Space(1.5),
 		contentMax:   1120,
+		windowHeight: windowH,
 	}
+}
+
+// contentHeight is the vertical room for the scrolling body between the
+// header and the footer/action bar, after the fixed pieces and the gaps
+// between them are taken out.
+func (l screenLayout) contentHeight(hasAction bool) float32 {
+	children := float32(4) // header, divider, scroll, footer
+	if hasAction {
+		children++
+	}
+	fixed := headerRowHeight + dividerHeight + footerHeight + (children-1)*l.sectionGap
+	if hasAction {
+		fixed += navButtonHeight
+	}
+	h := l.windowHeight - 2*l.pageY - fixed
+	if h < 0 {
+		return 0
+	}
+	return h
 }
 
 const (
@@ -91,7 +123,8 @@ func (a *app) view(c *ui.Context) {
 	c.SetTheme(a.theme)
 	a.tick(c)
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
+	act := a.actions()
 
 	// Escape hatch for staff who plug in a keyboard: Ctrl+Alt+Q.
 	c.OnWindowShortcut(ui.Ctrl|ui.Alt, ui.KeyQ, func() {
@@ -102,20 +135,25 @@ func (a *app) view(c *ui.Context) {
 	ui.Column(c).Fill().PaddingX(l.pageX).PaddingY(l.pageY).Gap(l.sectionGap).
 		AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).WidthPercent(100).MaxWidth(l.contentMax).
-			AlignSelf(ui.Center).Gap(l.sectionGap).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
+			MinHeight(0).AlignSelf(ui.Center).Gap(l.sectionGap).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "Antrian Pendaftaran").FontSize(28).Bold()
 				ui.Spacer(c)
 				ui.Text(c, a.hint()).FontSize(18).TextColor(t.TextMuted)
 			})
-			ui.Divider(c)
+			ui.Divider(c).Shrink(0)
 
-			ui.Column(c).Grow(1).Gap(l.sectionGap).Children(func() {
-				a.body(c)
+			// The only scrolling region in the kiosk. The action bar and the
+			// footer below sit outside it, so content can never cover them.
+			ui.Scroll(c).Grow(1).MinHeight(0).KeepScrollbars(true).Children(func() {
+				ui.Column(c).WidthPercent(100).MinHeight(l.contentHeight(!act.empty())).
+					Gap(l.sectionGap).Children(func() {
+					a.body(c)
+				})
 			})
 
 			if a.errMsg != "" {
-				ui.Row(c).Gap(l.componentGap).Padding(l.cardPad).Radius(t.Radius).
+				ui.Row(c).Shrink(0).Gap(l.componentGap).Padding(l.cardPad).Radius(t.Radius).
 					Background(t.Danger.Alpha(0.12)).Children(func() {
 					ui.Text(c, a.errMsg).FontSize(20).TextColor(t.Danger).Grow(1)
 					if ui.Button(c.Key("dismiss"), "Tutup").FontSize(18).Height(56).Clicked() {
@@ -123,6 +161,9 @@ func (a *app) view(c *ui.Context) {
 						a.errMsg = ""
 					}
 				})
+			}
+			if !act.empty() {
+				a.actionBar(c, act.cancel, act.back, act.primary)
 			}
 			a.footer(c)
 		})
@@ -227,7 +268,7 @@ func (a *app) printerRow(c *ui.Context) {
 
 func (a *app) home(c *ui.Context) {
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	ui.Column(c).Grow(1).Center().Gap(l.sectionGap).Children(func() {
 		ui.Text(c, "Selamat datang").FontSize(40).Bold()
 		ui.Text(c, "Silakan pilih jenis kunjungan Anda").FontSize(22).TextColor(t.TextMuted)
@@ -256,13 +297,12 @@ func (a *app) identify(c *ui.Context) {
 	// with spaces are gone before they reach the server; the box catches up a
 	// frame later.
 	a.digits = CleanIdentifier(a.digits)
-	parsed := ParseIdentifier(a.digits)
 	hint, wrong := identHint(a.digits)
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 
-	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
-		ui.Row(c).Grow(1).Gap(l.sectionGap).Children(func() {
+	ui.Column(c).Gap(l.componentGap).Children(func() {
+		ui.Row(c).Gap(l.sectionGap).Children(func() {
 			ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 				ui.Text(c, "Masukkan identitas Anda").FontSize(30).Bold()
 				// TextInput, not a static digit field: a number can be pasted
@@ -311,13 +351,70 @@ func (a *app) identify(c *ui.Context) {
 				ui.Spacer(c)
 			})
 		})
-
-		a.actionBar(c, true, nil, &navAction{
-			label:    "Cari",
-			disabled: a.busy || !parsed.OK(),
-			fn:       a.search,
-		})
 	})
+}
+
+// screenActions is the bottom action bar for the current screen. It is
+// rendered once in view(), outside the scrolling content, so every screen
+// keeps the bar at the same place and content can never cover it.
+type screenActions struct {
+	cancel  bool
+	back    *navAction
+	primary *navAction
+}
+
+func (s screenActions) empty() bool {
+	return !s.cancel && s.back == nil && s.primary == nil
+}
+
+func (a *app) actions() screenActions {
+	switch a.screen {
+	case screenIdentify:
+		parsed := ParseIdentifier(a.digits)
+		return screenActions{
+			cancel: true,
+			primary: &navAction{
+				label:    "Cari",
+				disabled: a.busy || !parsed.OK(),
+				fn:       a.search,
+			},
+		}
+	case screenConfirm:
+		res := a.lookupRes
+		label := "Ya, Ini Saya"
+		if res == nil || res.Patient == nil {
+			label = "Lanjut"
+		}
+		return screenActions{
+			cancel: true,
+			back:   &navAction{label: "Bukan Saya", fn: a.goBack},
+			primary: &navAction{label: label, fn: func() {
+				a.blank = res == nil || res.Patient == nil
+				a.screen = screenPoli
+				a.loadPolis()
+			}},
+		}
+	case screenPoli:
+		return screenActions{cancel: true, back: &navAction{label: "Kembali", fn: a.goBack}}
+	case screenDoctor:
+		return screenActions{cancel: true, back: &navAction{label: "Ganti Poli", fn: a.goBack}}
+	case screenSummary:
+		return screenActions{
+			cancel: true,
+			back:   &navAction{label: "Kembali", fn: a.goBack},
+			primary: &navAction{
+				label:    "Ambil Nomor Antrian",
+				disabled: a.busy,
+				fn:       a.submit,
+			},
+		}
+	case screenTicket:
+		if a.result == nil {
+			return screenActions{back: &navAction{label: "Kembali", fn: a.reset}}
+		}
+		return screenActions{primary: &navAction{label: "Selesai", fn: a.reset}}
+	}
+	return screenActions{}
 }
 
 // actionBar puts the navigation buttons in the same place on every screen:
@@ -325,8 +422,8 @@ func (a *app) identify(c *ui.Context) {
 // the primary action on the right.
 func (a *app) actionBar(c *ui.Context, cancel bool, back, primary *navAction) {
 	t := c.Theme()
-	l := layoutFor(t)
-	ui.Row(c).WidthPercent(100).Gap(l.actionGap).AlignItems(ui.Center).Children(func() {
+	l := layoutFor(c)
+	ui.Row(c).Shrink(0).WidthPercent(100).Gap(l.actionGap).AlignItems(ui.Center).Children(func() {
 		if cancel {
 			if ui.Button(c.Key("cancel"), "Batal").
 				FontSize(20).Height(navButtonHeight).Width(navCancelWidth).
@@ -358,7 +455,7 @@ func (a *app) actionBar(c *ui.Context, cancel bool, back, primary *navAction) {
 func (a *app) confirm(c *ui.Context) {
 	res := a.lookupRes
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 		ui.Text(c, "Konfirmasi identitas").FontSize(30).Bold()
 		if res == nil || res.Patient == nil {
@@ -371,18 +468,6 @@ func (a *app) confirm(c *ui.Context) {
 		}
 
 		ui.Spacer(c)
-		label := "Ya, Ini Saya"
-		if res == nil || res.Patient == nil {
-			label = "Lanjut"
-		}
-		a.actionBar(c, true,
-			&navAction{label: "Bukan Saya", fn: a.goBack},
-			&navAction{label: label, fn: func() {
-				a.blank = res == nil || res.Patient == nil
-				a.screen = screenPoli
-				a.loadPolis()
-			}},
-		)
 	})
 }
 
@@ -391,7 +476,7 @@ func (a *app) confirm(c *ui.Context) {
 // screen and the paper cannot disagree.
 func (a *app) patientCard(c *ui.Context, res *LookupResult) {
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	p := res.Patient
 
 	ui.Column(c).WidthPercent(100).Padding(l.cardPad).Radius(t.Radius).
@@ -438,38 +523,34 @@ func (a *app) patientRow(c *ui.Context, label, value string, color ui.Color) {
 }
 
 func (a *app) poliScreen(c *ui.Context) {
-	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 		ui.Text(c, "Pilih Poliklinik").FontSize(30).Bold()
 		if len(a.polis) == 0 {
 			a.emptyOrBusy(c, "Belum ada poli yang buka hari ini.")
 		} else {
-			ui.Scroll(c).Grow(1).Children(func() {
-				// Two columns, not three: server names such as "Klaster 3
-				// Dewasa dan Lansia" are long, and a narrower button would
-				// truncate them. Two columns also keep the whole name on one
-				// line at 1024x768 and 1280x1024.
-				ui.Grid(c).Columns(2).Gap(l.componentGap).Children(func() {
-					for _, p := range a.polis {
-						poli := p
-						// The icon is a marker, not a control: the whole button
-						// still chooses the same poli with the same data.
-						ui.Button(c.Key("poli-"+poli.ID), "").
-							Height(112).Label("Poli " + poli.Nama).
-							OnClick(func() {
-								a.touch()
-								a.choosePoli(poli)
-							}).
-							Children(func() {
-								ui.Icon(c, poliIcon(poli.Nama)).Size(38, 38).Shrink(0)
-								ui.Text(c, poli.Nama).FontSize(24).MaxLines(2).MinWidth(0)
-							})
-					}
-				})
+			// Two columns, not three: server names such as "Klaster 3
+			// Dewasa dan Lansia" are long, and a narrower button would
+			// truncate them. Two columns also keep the whole name on one
+			// line at 1024x768 and 1280x1024.
+			ui.Grid(c).Columns(2).Gap(l.componentGap).Children(func() {
+				for _, p := range a.polis {
+					poli := p
+					// The icon is a marker, not a control: the whole button
+					// still chooses the same poli with the same data.
+					ui.Button(c.Key("poli-"+poli.ID), "").
+						Height(112).Label("Poli " + poli.Nama).
+						OnClick(func() {
+							a.touch()
+							a.choosePoli(poli)
+						}).
+						Children(func() {
+							ui.Icon(c, poliIcon(poli.Nama)).Size(38, 38).Shrink(0)
+							ui.Text(c, poli.Nama).FontSize(24).MaxLines(2).MinWidth(0)
+						})
+				}
 			})
 		}
-		a.actionBar(c, true, &navAction{label: "Kembali", fn: a.goBack}, nil)
 	})
 }
 
@@ -479,37 +560,34 @@ func (a *app) doctorScreen(c *ui.Context) {
 		name = a.poli.Nama
 	}
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 		ui.Textf(c, "Pilih Dokter — %s", name).FontSize(30).Bold()
 		if len(a.doctors) == 0 {
 			a.emptyOrBusy(c, "Belum ada dokter yang praktik di poli ini hari ini.")
 		} else {
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Gap(l.itemGap).Children(func() {
-					for _, d := range a.doctors {
-						doc := d
-						// The schedule goes below the button, not inside it: text inside
-						// a button makes the patient's click area inconsistent.
-						ui.Button(c.Key("dokter-"+doc.KodeDokter), doc.NamaDokter).
-							FontSize(24).Height(80).OnClick(func() {
-							a.touch()
-							a.doctor = &doc
-							a.screen = screenSummary
-						})
-						ui.Textf(c, "Praktik %s · sisa kuota %d", doc.JamPraktek, doc.Kapasitas).
-							FontSize(18).TextColor(t.TextMuted)
-					}
-				})
+			ui.Column(c).Gap(l.itemGap).Children(func() {
+				for _, d := range a.doctors {
+					doc := d
+					// The schedule goes below the button, not inside it: text inside
+					// a button makes the patient's click area inconsistent.
+					ui.Button(c.Key("dokter-"+doc.KodeDokter), doc.NamaDokter).
+						FontSize(24).Height(80).OnClick(func() {
+						a.touch()
+						a.doctor = &doc
+						a.screen = screenSummary
+					})
+					ui.Textf(c, "Praktik %s · sisa kuota %d", doc.JamPraktek, doc.Kapasitas).
+						FontSize(18).TextColor(t.TextMuted)
+				}
 			})
 		}
-		a.actionBar(c, true, &navAction{label: "Ganti Poli", fn: a.goBack}, nil)
 	})
 }
 
 func (a *app) summary(c *ui.Context) {
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	ui.Column(c).Grow(1).Gap(l.sectionGap).Children(func() {
 		ui.Text(c, "Periksa kembali").FontSize(30).Bold()
 		ui.Column(c).WidthPercent(100).Gap(l.itemGap).Padding(l.cardPad).
@@ -532,10 +610,6 @@ func (a *app) summary(c *ui.Context) {
 		})
 
 		ui.Spacer(c)
-		a.actionBar(c, true,
-			&navAction{label: "Kembali", fn: a.goBack},
-			&navAction{label: "Ambil Nomor Antrian", disabled: a.busy, fn: a.submit},
-		)
 	})
 }
 
@@ -553,11 +627,10 @@ func (a *app) summaryRowColor(c *ui.Context, label, value string, color ui.Color
 func (a *app) ticket(c *ui.Context) {
 	res := a.result
 	t := c.Theme()
-	l := layoutFor(t)
+	l := layoutFor(c)
 	if res == nil {
 		ui.Column(c).Grow(1).Gap(l.sectionGap).Children(func() {
 			a.emptyOrBusy(c, "Nomor antrian tidak tersedia.")
-			a.actionBar(c, false, &navAction{label: "Kembali", fn: a.reset}, nil)
 		})
 		return
 	}
@@ -588,7 +661,6 @@ func (a *app) ticket(c *ui.Context) {
 					FontSize(20).TextColor(t.TextMuted)
 			}
 		})
-		a.actionBar(c, false, nil, &navAction{label: "Selesai", fn: a.reset})
 	})
 }
 
@@ -610,7 +682,7 @@ func (a *app) emptyOrBusy(c *ui.Context, empty string) {
 // missed it too because the target was small. A small button labeled "Petugas"
 // is more honest — the kiosk must always have a visible way out.
 func (a *app) footer(c *ui.Context) {
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
 		if a.busy {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
