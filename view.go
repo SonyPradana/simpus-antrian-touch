@@ -10,6 +10,9 @@ import (
 // screenLayout is the shared spacing scale. All screens take their page
 // padding, gaps, and card padding from here, so a change in the theme's
 // Spacing unit keeps the whole kiosk in step.
+//
+// The vertical scale tightens in steps as the window gets shorter. Buttons
+// keep their minimum touch height; the space around them gives way first.
 type screenLayout struct {
 	pageX, pageY float32
 	sectionGap   float32
@@ -28,19 +31,61 @@ const (
 	headerRowHeight float32 = 37 // title row at FontSize(28) bold
 	dividerHeight   float32 = 1
 	footerHeight    float32 = 44 // Petugas button height
+
+	screenTitleHeight float32 = 40 // screen heading at FontSize(30) bold
+	captionHeight     float32 = 24 // FontSize(18) line under a doctor button
+
+	poliCardMinHeight     float32 = 120
+	poliCardMaxHeight     float32 = 200
+	doctorButtonMinHeight float32 = 72
+	doctorButtonMaxHeight float32 = 200
 )
 
 func layoutFor(c *ui.Context) screenLayout {
 	t := c.Theme()
 	_, windowH := c.Size()
+
+	// Short screens get tighter vertical spacing first, so touch targets can
+	// stay large. There is no horizontal change: the two-column grid still
+	// needs room for the long cluster names.
+	pageY := t.Space(3.5) // 28
+	sectionGap := t.Space(2)
+	componentGap := t.Space(1.75)
+	itemGap := t.Space(1.25)
+	cardPad := t.Space(2.5)
+	actionGap := t.Space(1.5)
+	switch {
+	case windowH < 650:
+		pageY = t.Space(1)
+		sectionGap = t.Space(0.75)
+		componentGap = t.Space(0.75)
+		itemGap = t.Space(0.5)
+		cardPad = t.Space(1)
+		actionGap = t.Space(0.75)
+	case windowH < 700:
+		pageY = t.Space(2.25)
+		sectionGap = t.Space(1.5)
+		componentGap = t.Space(1.25)
+		itemGap = t.Space(1)
+		cardPad = t.Space(2)
+		actionGap = t.Space(1.125)
+	case windowH < 900:
+		pageY = t.Space(3)
+		sectionGap = t.Space(1.75)
+		componentGap = t.Space(1.5)
+		itemGap = t.Space(1.125)
+		cardPad = t.Space(2.25)
+		actionGap = t.Space(1.375)
+	}
+
 	return screenLayout{
-		pageX:        t.Space(5),   // 40
-		pageY:        t.Space(3.5), // 28
-		sectionGap:   t.Space(2),   // 16
-		componentGap: t.Space(1.75),
-		itemGap:      t.Space(1.25),
-		cardPad:      t.Space(2.5),
-		actionGap:    t.Space(1.5),
+		pageX:        t.Space(5), // 40
+		pageY:        pageY,
+		sectionGap:   sectionGap,
+		componentGap: componentGap,
+		itemGap:      itemGap,
+		cardPad:      cardPad,
+		actionGap:    actionGap,
 		contentMax:   1120,
 		windowHeight: windowH,
 	}
@@ -63,6 +108,85 @@ func (l screenLayout) contentHeight(hasAction bool) float32 {
 		return 0
 	}
 	return h
+}
+
+// blocksHeight is the room below a screen title after the title and the gap
+// under it. Lists and cards take their row heights from this one number, so
+// every screen follows the same rule instead of its own fixed sizes.
+func (l screenLayout) blocksHeight(hasAction bool, gap float32) float32 {
+	h := l.contentHeight(hasAction) - screenTitleHeight - gap
+	if h < 0 {
+		return 0
+	}
+	return h
+}
+
+// fitRows divides the room below a title between rows, allowing for a fixed
+// extra per row (a caption) and the gaps between rows. The result is clamped
+// so a row never becomes too small to tap or too tall to read comfortably.
+func fitRows(room float32, rows int, extra, gap, minH, maxH float32) float32 {
+	if rows < 1 {
+		rows = 1
+	}
+	h := (room - float32(rows)*extra - float32(rows-1)*gap) / float32(rows)
+	if h < minH {
+		return minH
+	}
+	if h > maxH {
+		return maxH
+	}
+	return h
+}
+
+func clampSize(v, min, max float32) float32 {
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+// poliCardHeight fills the two-column grid from the title down. Six polis
+// make three rows on the target screens; the clamp keeps a card readable both
+// on a very tall window and on a short one.
+func (l screenLayout) poliCardHeight(count int) float32 {
+	rows := (count + 1) / 2
+	return fitRows(l.blocksHeight(true, l.componentGap), rows, 0, l.componentGap,
+		poliCardMinHeight, poliCardMaxHeight)
+}
+
+// iconSize keeps the cluster icon proportional to the card: a marker, not a
+// second control.
+func (l screenLayout) iconSize(cardH float32) float32 {
+	return cardH * 0.6
+}
+
+// cardFont makes the poli name grow with the card, but never below 22: the
+// kiosk is read from standing distance. The upper clamp leaves room for the
+// longest cluster name beside the icon in a two-column grid.
+func (l screenLayout) cardFont(cardH float32) float32 {
+	return clampSize(cardH*0.14, 22, 28)
+}
+
+// doctorButtonHeight applies the same fill-the-list rule to the doctor
+// screen. Each row also needs its practice-hours caption, plus the gap
+// between that caption and the button below it.
+func (l screenLayout) doctorButtonHeight(count int) float32 {
+	return fitRows(l.blocksHeight(true, l.componentGap), count, captionHeight+l.itemGap, l.itemGap,
+		doctorButtonMinHeight, doctorButtonMaxHeight)
+}
+
+func (l screenLayout) doctorFont(buttonH float32) float32 {
+	return clampSize(buttonH*0.16, 22, 30)
+}
+
+// summaryRowHeight applies the same rule to the summary card. Its rows have
+// no captions, and the card's own padding is taken out before dividing.
+func (l screenLayout) summaryRowHeight(rows int) float32 {
+	room := l.blocksHeight(true, l.sectionGap) - 2*l.cardPad
+	return fitRows(room, rows, 0, l.itemGap, 56, 120)
 }
 
 const (
@@ -524,6 +648,9 @@ func (a *app) patientRow(c *ui.Context, label, value string, color ui.Color) {
 
 func (a *app) poliScreen(c *ui.Context) {
 	l := layoutFor(c)
+	cardH := l.poliCardHeight(len(a.polis))
+	iconH := l.iconSize(cardH)
+	cardFont := l.cardFont(cardH)
 	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 		ui.Text(c, "Pilih Poliklinik").FontSize(30).Bold()
 		if len(a.polis) == 0 {
@@ -531,22 +658,22 @@ func (a *app) poliScreen(c *ui.Context) {
 		} else {
 			// Two columns, not three: server names such as "Klaster 3
 			// Dewasa dan Lansia" are long, and a narrower button would
-			// truncate them. Two columns also keep the whole name on one
-			// line at 1024x768 and 1280x1024.
+			// truncate them. The row height follows the window, so the grid
+			// fills the room between the title and the locked action bar.
 			ui.Grid(c).Columns(2).Gap(l.componentGap).Children(func() {
 				for _, p := range a.polis {
 					poli := p
 					// The icon is a marker, not a control: the whole button
 					// still chooses the same poli with the same data.
 					ui.Button(c.Key("poli-"+poli.ID), "").
-						Height(112).Label("Poli " + poli.Nama).
+						Height(cardH).Label("Poli " + poli.Nama).
 						OnClick(func() {
 							a.touch()
 							a.choosePoli(poli)
 						}).
 						Children(func() {
-							ui.Icon(c, poliIcon(poli.Nama)).Size(38, 38).Shrink(0)
-							ui.Text(c, poli.Nama).FontSize(24).MaxLines(2).MinWidth(0)
+							ui.Icon(c, poliIcon(poli.Nama)).Size(iconH, iconH).Shrink(0)
+							ui.Text(c, poli.Nama).FontSize(cardFont).MaxLines(2).MinWidth(0)
 						})
 				}
 			})
@@ -561,6 +688,8 @@ func (a *app) doctorScreen(c *ui.Context) {
 	}
 	t := c.Theme()
 	l := layoutFor(c)
+	buttonH := l.doctorButtonHeight(len(a.doctors))
+	buttonFont := l.doctorFont(buttonH)
 	ui.Column(c).Grow(1).Gap(l.componentGap).Children(func() {
 		ui.Textf(c, "Pilih Dokter — %s", name).FontSize(30).Bold()
 		if len(a.doctors) == 0 {
@@ -572,7 +701,7 @@ func (a *app) doctorScreen(c *ui.Context) {
 					// The schedule goes below the button, not inside it: text inside
 					// a button makes the patient's click area inconsistent.
 					ui.Button(c.Key("dokter-"+doc.KodeDokter), doc.NamaDokter).
-						FontSize(24).Height(80).OnClick(func() {
+						FontSize(buttonFont).Height(buttonH).OnClick(func() {
 						a.touch()
 						a.doctor = &doc
 						a.screen = screenSummary
@@ -588,37 +717,49 @@ func (a *app) doctorScreen(c *ui.Context) {
 func (a *app) summary(c *ui.Context) {
 	t := c.Theme()
 	l := layoutFor(c)
+	rows := 0
+	if a.lookupRes != nil && a.lookupRes.Patient != nil {
+		rows += 2
+	}
+	if a.poli != nil {
+		rows++
+	}
+	if a.doctor != nil {
+		rows++
+	}
+	if a.lookupRes != nil {
+		rows++
+	}
+	rowH := l.summaryRowHeight(rows)
 	ui.Column(c).Grow(1).Gap(l.sectionGap).Children(func() {
 		ui.Text(c, "Periksa kembali").FontSize(30).Bold()
 		ui.Column(c).WidthPercent(100).Gap(l.itemGap).Padding(l.cardPad).
 			Radius(t.Radius).Background(t.Surface).Children(func() {
 			if a.lookupRes != nil && a.lookupRes.Patient != nil {
-				a.summaryRow(c, "Nama", a.lookupRes.Patient.Nama)
-				a.summaryRow(c, "No. RM", a.lookupRes.Patient.NoRM)
+				a.summaryRow(c, "Nama", a.lookupRes.Patient.Nama, rowH)
+				a.summaryRow(c, "No. RM", a.lookupRes.Patient.NoRM, rowH)
 			}
 			if a.poli != nil {
-				a.summaryRow(c, "Poli", a.poli.Nama)
+				a.summaryRow(c, "Poli", a.poli.Nama, rowH)
 			}
 			if a.doctor != nil {
-				a.summaryRow(c, "Dokter", a.doctor.NamaDokter)
+				a.summaryRow(c, "Dokter", a.doctor.NamaDokter, rowH)
 			}
 			if a.lookupRes != nil {
 				a.summaryRowColor(c, "Jaminan",
 					guaranteeOf(a.lookupRes.Patient, a.lookupRes.BPJS),
-					guaranteeColor(c, a.lookupRes.Patient, a.lookupRes.BPJS))
+					guaranteeColor(c, a.lookupRes.Patient, a.lookupRes.BPJS), rowH)
 			}
 		})
-
-		ui.Spacer(c)
 	})
 }
 
-func (a *app) summaryRow(c *ui.Context, label, value string) {
-	a.summaryRowColor(c, label, value, c.Theme().Text)
+func (a *app) summaryRow(c *ui.Context, label, value string, height float32) {
+	a.summaryRowColor(c, label, value, c.Theme().Text, height)
 }
 
-func (a *app) summaryRowColor(c *ui.Context, label, value string, color ui.Color) {
-	ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+func (a *app) summaryRowColor(c *ui.Context, label, value string, color ui.Color, height float32) {
+	ui.Row(c).Height(height).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(20).Width(200).TextColor(c.Theme().TextMuted)
 		ui.Text(c, value).FontSize(28).TextColor(color).Grow(1)
 	})

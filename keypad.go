@@ -13,12 +13,15 @@ import "github.com/egoist/mygo/ui"
 // system font does not always have a "⌫" glyph and renders an empty box.
 func keypad(c *ui.Context, digits *string, onTouch func()) {
 	keys := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}
-	// The keypad is the tallest fixed block on this screen. On a 1024x768
-	// display its default 4x72px + gaps leaves no room for the action bar, so
-	// it gets slightly shorter keys there; 64px is still a large touch target.
-	keyH, keyGap := float32(72), float32(10)
+	// The keypad is the tallest fixed block on this screen. The shared layout
+	// tightens its gaps first; keys only get shorter on windows too short for
+	// a 1024x768 display, and never below 56px.
+	keyH, keyGap := float32(72), float32(8)
 	digitFont, utilFont := float32(34), float32(18)
-	if _, h := c.Size(); h < 900 {
+	if _, h := c.Size(); h < 650 {
+		keyH, keyGap = 56, 5
+		digitFont = 30
+	} else if h < 700 {
 		keyH, keyGap = 64, 8
 		digitFont = 32
 	}
