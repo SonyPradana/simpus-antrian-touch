@@ -421,7 +421,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Sim
 | 1. Start | two buttons: has identity / new patient | goes to screen 2 or straight to screen 4 (`mode=blank`) |
 | 2. Identity | one box: RM number / NIK / BPJS number + numeric keyboard in phone layout (1-2-3 on top, 0 at the bottom). Enter in the box searches | `POST /apm/lookup` (`pcare=false`) |
 | 3. Confirmation | name, RM no., birth date + age, address, guarantee from SIMPUS | "Bukan Saya" goes back, or continue |
-| 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon, above a read-only legend | `GET /apm/poli` |
+| 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon | `GET /apm/poli` |
 | 5. Doctor | today's doctors + practice hours + remaining quota | `GET /apm/dokter?poli_id=` |
 | 6. Summary | all choices + guarantee | `POST /apm/queue` |
 | 7. Number | large queue code, polyclinic, doctor, remaining queue | "Selesai" returns to screen 1 |
@@ -450,8 +450,8 @@ Rules that bind the code:
 - **Cluster icons are display-only.** The polyclinic screen matches the
   server's service name (`klaster 3`, `ibu`, `anak`, `remaja`, `gigi`, `pkg`)
   to one embedded line icon; an unknown name gets a neutral icon. The icon
-  never changes the poli ID, order, or the request sent. The legend above the
-  grid is text, not a control.
+  never changes the poli ID, order, or the request sent. Each card shows the
+  full server name, so no separate legend is needed.
 - Queue mode is never guessed: `ModeForLookup` (`api.go`) translates the
   server's lookup table. `existing_active` → `registration`,
   `existing_inactive`/`new` → `blank`, `existing_bpjs_unknown` → follows

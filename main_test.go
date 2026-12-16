@@ -88,6 +88,34 @@ func TestBlankFlow(t *testing.T) {
 	}
 }
 
+// The polyclinic grid is self-explanatory: every card carries its full name,
+// so the old read-only legend is gone.
+func TestPoliScreenHasNoLegend(t *testing.T) {
+	a := testApp()
+	tt := newTester(a)
+
+	clickAll(t, tt, "Pasien Baru")
+	if a.screen != screenPoli {
+		t.Fatalf("screen %d, want poli", a.screen)
+	}
+	if !tt.HasText("Pilih Poliklinik") {
+		t.Errorf("the poli heading is missing, texts: %q", tt.Texts())
+	}
+	for _, legend := range []string{
+		"Klaster 2 · Ibu, Anak, Remaja",
+		"Klaster 3 · Dewasa & Lansia",
+		"Lintas Klaster · Gigi",
+		"PKG · Semua usia",
+	} {
+		if tt.HasText(legend) {
+			t.Errorf("legend text %q is still shown, texts: %q", legend, tt.Texts())
+		}
+	}
+	if !tt.HasText("Poli Umum") {
+		t.Errorf("the poli cards are missing, texts: %q", tt.Texts())
+	}
+}
+
 // A patient can back out from the poli screen to the start screen without
 // waiting for the timer.
 func TestBackFromPoli(t *testing.T) {
