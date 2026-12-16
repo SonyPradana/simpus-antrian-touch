@@ -445,7 +445,6 @@ func (a *app) poliScreen(c *ui.Context) {
 		if len(a.polis) == 0 {
 			a.emptyOrBusy(c, "Belum ada poli yang buka hari ini.")
 		} else {
-			a.poliLegend(c)
 			ui.Scroll(c).Grow(1).Children(func() {
 				// Two columns, not three: server names such as "Klaster 3
 				// Dewasa dan Lansia" are long, and a narrower button would
@@ -471,26 +470,6 @@ func (a *app) poliScreen(c *ui.Context) {
 			})
 		}
 		a.actionBar(c, true, &navAction{label: "Kembali", fn: a.goBack}, nil)
-	})
-}
-
-// poliLegend is a read-only key to the cluster icons. It adds no control:
-// the patient still chooses a service from the buttons below it.
-func (a *app) poliLegend(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Space(2)).FontSize(16).
-		TextColor(t.TextMuted).Children(func() {
-		poliLegendItem(c, iconKlaster2Ibu, "Klaster 2 · Ibu, Anak, Remaja")
-		poliLegendItem(c, iconKlaster3, "Klaster 3 · Dewasa & Lansia")
-		poliLegendItem(c, iconLintasGigi, "Lintas Klaster · Gigi")
-		poliLegendItem(c, iconPKG, "PKG · Semua usia")
-	})
-}
-
-func poliLegendItem(c *ui.Context, icon *ui.SVG, label string) {
-	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Icon(c, icon).Size(20, 20)
-		ui.Text(c, label)
 	})
 }
 
