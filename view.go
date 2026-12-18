@@ -22,6 +22,7 @@ type screenLayout struct {
 	actionGap    float32
 	contentMax   float32
 
+	windowWidth  float32
 	windowHeight float32
 }
 
@@ -43,7 +44,7 @@ const (
 
 func layoutFor(c *ui.Context) screenLayout {
 	t := c.Theme()
-	_, windowH := c.Size()
+	windowW, windowH := c.Size()
 
 	// Short screens get tighter vertical spacing first, so touch targets can
 	// stay large. There is no horizontal change: the two-column grid still
@@ -87,6 +88,7 @@ func layoutFor(c *ui.Context) screenLayout {
 		cardPad:      cardPad,
 		actionGap:    actionGap,
 		contentMax:   1120,
+		windowWidth:  windowW,
 		windowHeight: windowH,
 	}
 }
@@ -187,6 +189,83 @@ func (l screenLayout) doctorFont(buttonH float32) float32 {
 func (l screenLayout) summaryRowHeight(rows int) float32 {
 	room := l.blocksHeight(true, l.sectionGap) - 2*l.cardPad
 	return fitRows(room, rows, 0, l.itemGap, 56, 120)
+}
+
+// actionWidths fits the bottom action bar into the window. The fixed widths
+// stay on 1280x1024, 1024x768 and 819x614; on the narrow 150% window the
+// secondary buttons give way first, while the primary action keeps its full
+// width and every button keeps its 72px touch height.
+func (l screenLayout) actionWidths(hasCancel, hasBack, hasPrimary bool) (cancel, back, primary float32) {
+	cancel, back, primary = navCancelWidth, navBackWidth, navPrimaryWidth
+	count := 0
+	if hasCancel {
+		count++
+	}
+	if hasBack {
+		count++
+	}
+	if hasPrimary {
+		count++
+	}
+	if count < 2 {
+		return cancel, back, primary
+	}
+	avail := l.windowWidth - 2*l.pageX
+	if avail > l.contentMax {
+		avail = l.contentMax
+	}
+	// The caption row always contains a spacer before the primary action, so
+	// the flex gap is paid once per button.
+	room := avail - float32(count)*l.actionGap
+	needed := float32(0)
+	if hasCancel {
+		needed += cancel
+	}
+	if hasBack {
+		needed += back
+	}
+	if hasPrimary {
+		needed += primary
+	}
+	if needed <= room {
+		return cancel, back, primary
+	}
+
+	// Keep the primary action at its full width and shrink the secondary
+	// buttons in proportion to their default widths.
+	left := room
+	if hasPrimary {
+		if primary > left {
+			primary = left
+		}
+		left -= primary
+	}
+	secondary := float32(0)
+	if hasCancel {
+		secondary += cancel
+	}
+	if hasBack {
+		secondary += back
+	}
+	if secondary > 0 && left > 0 {
+		scale := left / secondary
+		if hasCancel {
+			cancel *= scale
+		}
+		if hasBack {
+			back *= scale
+		}
+	}
+	return cancel, back, primary
+}
+
+// homeButtonFont keeps the long identity label readable beside the other
+// choice on the narrow 150% window; the 160px touch target does not shrink.
+func (l screenLayout) homeButtonFont() float32 {
+	if l.windowWidth > 0 && l.windowWidth < 800 {
+		return 20
+	}
+	return 24
 }
 
 const (
@@ -396,14 +475,33 @@ func (a *app) home(c *ui.Context) {
 	ui.Column(c).Grow(1).Center().Gap(l.sectionGap).Children(func() {
 		ui.Text(c, "Selamat datang").FontSize(40).Bold()
 		ui.Text(c, "Silakan pilih jenis kunjungan Anda").FontSize(22).TextColor(t.TextMuted)
-		ui.Row(c).Gap(l.sectionGap).Justify(ui.Center).Children(func() {
-			if ui.PrimaryButton(c.Key("identify"), "Punya Nomor RM / NIK / BPJS").
-				FontSize(24).Size(420, 160).Clicked() {
+		// The choice buttons share one row and shrink together on the narrow
+		// 150% window; tighter horizontal padding keeps the long identity
+		// label on one line while the 160px touch height stays intact.
+		padX := float32(0)
+		if l.windowWidth > 0 && l.windowWidth < 900 {
+			padX = t.Space(2)
+			if l.windowWidth < 800 {
+				padX = t.Space(1.5)
+			}
+		}
+		homeFont := l.homeButtonFont()
+		ui.Row(c).WidthPercent(100).Gap(l.sectionGap).Justify(ui.Center).Children(func() {
+			identify := ui.PrimaryButton(c.Key("identify"), "Punya Nomor RM / NIK / BPJS").
+				FontSize(homeFont).Grow(1).MaxWidth(420).Height(160)
+			if padX > 0 {
+				identify = identify.PaddingX(padX)
+			}
+			if identify.Clicked() {
 				a.touch()
 				a.startIdentify()
 			}
-			if ui.Button(c.Key("blank"), "Pasien Baru").
-				FontSize(24).Size(420, 160).Clicked() {
+			blank := ui.Button(c.Key("blank"), "Pasien Baru").
+				FontSize(homeFont).Grow(1).MaxWidth(420).Height(160)
+			if padX > 0 {
+				blank = blank.PaddingX(padX)
+			}
+			if blank.Clicked() {
 				a.touch()
 				a.startBlank()
 			}
@@ -547,19 +645,32 @@ func (a *app) actions() screenActions {
 func (a *app) actionBar(c *ui.Context, cancel bool, back, primary *navAction) {
 	t := c.Theme()
 	l := layoutFor(c)
+	cancelW, backW, primaryW := l.actionWidths(cancel, back != nil, primary != nil)
+	padX := float32(0)
+	if l.windowWidth > 0 && l.windowWidth < 800 {
+		padX = t.Space(2)
+	}
 	ui.Row(c).Shrink(0).WidthPercent(100).Gap(l.actionGap).AlignItems(ui.Center).Children(func() {
 		if cancel {
-			if ui.Button(c.Key("cancel"), "Batal").
-				FontSize(20).Height(navButtonHeight).Width(navCancelWidth).
-				TextColor(t.TextMuted).Clicked() {
+			b := ui.Button(c.Key("cancel"), "Batal").
+				FontSize(20).Height(navButtonHeight).Width(cancelW).
+				TextColor(t.TextMuted)
+			if padX > 0 {
+				b = b.PaddingX(padX)
+			}
+			if b.Clicked() {
 				a.touch()
 				a.cancel()
 			}
 		}
 		if back != nil {
-			if ui.Button(c.Key("back"), back.label).
-				FontSize(20).Height(navButtonHeight).Width(navBackWidth).
-				Disabled(back.disabled).Clicked() {
+			b := ui.Button(c.Key("back"), back.label).
+				FontSize(20).Height(navButtonHeight).Width(backW).
+				Disabled(back.disabled)
+			if padX > 0 {
+				b = b.PaddingX(padX)
+			}
+			if b.Clicked() {
 				a.touch()
 				back.fn()
 			}
@@ -567,7 +678,7 @@ func (a *app) actionBar(c *ui.Context, cancel bool, back, primary *navAction) {
 		ui.Spacer(c)
 		if primary != nil {
 			if ui.PrimaryButton(c.Key("primary"), primary.label).
-				FontSize(24).Height(navButtonHeight).Width(navPrimaryWidth).
+				FontSize(24).Height(navButtonHeight).Width(primaryW).
 				Disabled(primary.disabled).Clicked() {
 				a.touch()
 				primary.fn()
