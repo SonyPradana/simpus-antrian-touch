@@ -51,6 +51,7 @@ Copy-Item config.example.json config.json
 | `mock` | `true` uses invented data in memory, without a server |
 | `dry_run` | `true` = the server computes the number without writing to the database. The example file ships with `true` so a fresh install never writes; set it to `false` once the kiosk is ready to issue real queue numbers |
 | `windowed` | `true` = a normal window that can be closed. Development only |
+| `ticket_reset_seconds` | seconds before the queue number screen returns to the start by itself. Default 10; values below 5 are raised to 5; empty, zero, negative, or non-numeric values use the default |
 | `print.printer_name` | exact Windows printer name. Empty = printing off, which is the default |
 | `print.puskesmas` | local puskesmas name printed at the top of every card, for example `UPTD PUSKESMAS LEREP`. Server data is never used here |
 | `print.faskes` | legacy name for `print.puskesmas`, kept so an older `config.json` keeps its header |
@@ -424,7 +425,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Sim
 | 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon | `GET /apm/poli` |
 | 5. Doctor | today's doctors + practice hours + remaining quota | `GET /apm/dokter?poli_id=` |
 | 6. Summary | all choices + guarantee | `POST /apm/queue` |
-| 7. Number | large queue code, polyclinic, doctor, remaining queue | "Selesai" returns to screen 1 |
+| 7. Number | large queue code, polyclinic, doctor, remaining queue | "Selesai" below the number returns to screen 1; also returns automatically after `ticket_reset_seconds` (default 10) |
 
 Rules that bind the code:
 

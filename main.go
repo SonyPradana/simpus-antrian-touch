@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -80,6 +81,13 @@ type app struct {
 	// screen uses the same clock as the timer, including under test.
 	now time.Time
 
+	// ticketLeft is the remaining time before the ticket screen resets
+	// itself. ticketLastTick is the last frame time counted into it and is
+	// zero while the staff dialog pauses the countdown.
+	ticketLeft     time.Duration
+	ticketCounting bool
+	ticketLastTick time.Time
+
 	// staffOpen shows the staff dialog. While open, the idle timer stops
 	// so staff are not thrown back to the start screen while working.
 	staffOpen bool
@@ -131,14 +139,85 @@ func (a *app) testPrint() {
 	})
 }
 
-// tick maintains the 120-second timer. Every frame still far from the limit
-// requests one more frame, so the countdown runs even while the patient is idle.
+// ticketResetDuration is the configured wait before the ticket screen resets.
+func (a *app) ticketResetDuration() time.Duration {
+	return time.Duration(a.cfg.ticketResetSeconds()) * time.Second
+}
+
+// ticketNextTick is the delay to the next visible second change: the label
+// uses ceil(remaining), so the next tick is when it drops by one.
+func ticketNextTick(left time.Duration) time.Duration {
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	d := left - time.Duration(secs-1)*time.Second
+	if d <= 0 {
+		return time.Second
+	}
+	return d
+}
+
+// ticketResetLabel is the Selesai button label with the remaining seconds.
+func (a *app) ticketResetLabel() string {
+	left := a.ticketLeft
+	if !a.ticketCounting {
+		left = a.ticketResetDuration()
+	}
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return fmt.Sprintf("Selesai (%d)", secs)
+}
+
+// tick maintains the 120-second idle timer and the ticket countdown. Every
+// frame still far from the limit requests one more frame, so both run while
+// the patient is idle.
 func (a *app) tick(c *ui.Context) {
 	now := c.Now()
 	a.now = now
 	if a.touchedAt.IsZero() {
 		a.touchedAt = now
 	}
+
+	// The ticket countdown starts when the number appears and ignores touches.
+	// While the staff dialog is open it pauses: the elapsed time is counted up
+	// to the frame that opened the dialog, then the clock is frozen until the
+	// dialog closes.
+	if a.screen == screenTicket && a.result != nil {
+		if a.staffOpen {
+			if !a.ticketLastTick.IsZero() {
+				if elapsed := now.Sub(a.ticketLastTick); elapsed > 0 {
+					a.ticketLeft -= elapsed
+				}
+				a.ticketLastTick = time.Time{}
+			}
+			a.touchedAt = now
+			return
+		}
+		if !a.ticketCounting {
+			a.ticketCounting = true
+			a.ticketLeft = a.ticketResetDuration()
+		}
+		if a.ticketLastTick.IsZero() {
+			a.ticketLastTick = now
+		} else {
+			if elapsed := now.Sub(a.ticketLastTick); elapsed > 0 {
+				a.ticketLeft -= elapsed
+			}
+			a.ticketLastTick = now
+		}
+		if a.ticketLeft <= 0 {
+			a.log.Event("tiket: reset otomatis")
+			a.reset()
+			a.touchedAt = now
+			return
+		}
+		c.After(ticketNextTick(a.ticketLeft))
+		return
+	}
+
 	// While the staff menu is open, the screen must not reset itself: staff
 	// are working, it is not a patient who left.
 	if a.staffOpen {
@@ -175,6 +254,9 @@ func (a *app) reset() {
 	a.result = nil
 	a.busy = false
 	a.errMsg = ""
+	a.ticketLeft = 0
+	a.ticketCounting = false
+	a.ticketLastTick = time.Time{}
 }
 
 // cancel is the one-tap way back to the start screen. It is deliberately
@@ -410,6 +492,13 @@ func (a *app) queueBody() QueueBody {
 func (a *app) showTicket(res *QueueResult) {
 	a.result = res
 	a.screen = screenTicket
+	a.ticketCounting = res != nil
+	a.ticketLastTick = time.Time{}
+	if a.ticketCounting {
+		a.ticketLeft = a.ticketResetDuration()
+	} else {
+		a.ticketLeft = 0
+	}
 	a.printTicket(res)
 }
 

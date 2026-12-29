@@ -7,6 +7,7 @@
   "mock": true,
   "dry_run": true,
   "windowed": false,
+  "ticket_reset_seconds": 10,
   "autostart": false,
   "print": {
     "printer_name": "",

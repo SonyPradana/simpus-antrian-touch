@@ -317,6 +317,9 @@ func TestConfigExampleShipsSafeDefaults(t *testing.T) {
 	if cfg.Print.PrinterName != "" {
 		t.Error("config.example.json must ship printing off (empty print.printer_name)")
 	}
+	if cfg.TicketResetSeconds != 10 {
+		t.Errorf("config.example.json ticket_reset_seconds=%d, want 10", cfg.TicketResetSeconds)
+	}
 }
 
 // dry_run is passed through as-is: a kiosk tested against the real server

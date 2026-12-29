@@ -263,10 +263,9 @@ func TestKioskLayoutAtTargetSizes(t *testing.T) {
 			last:    "BPJS NON PBI FASKES LUAR",
 		},
 		{
-			name:    "ticket",
-			screen:  screenTicket,
-			actions: []string{"Selesai"},
-			last:    "Menunggu di depan: 3 orang",
+			name:   "ticket",
+			screen: screenTicket,
+			last:   "Selesai (10)",
 		},
 	}
 
@@ -445,8 +444,8 @@ func TestKioskLayoutAtTargetSizes(t *testing.T) {
 							t.Errorf("Petugas did not open the staff dialog at %dx%d", s.w, s.h)
 						}
 					}
-					if containsString(sc.actions, "Selesai") {
-						if err := tt.Click("Selesai"); err != nil {
+					if sc.screen == screenTicket {
+						if err := tt.Click("Selesai (10)"); err != nil {
 							t.Errorf("Selesai is not tappable at %dx%d: %v", s.w, s.h, err)
 						} else if a.screen != screenHome {
 							t.Errorf("Selesai did not return to home at %dx%d (screen %d)",

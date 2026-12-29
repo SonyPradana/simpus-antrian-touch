@@ -335,7 +335,7 @@ func (a *app) body(c *ui.Context) {
 // hint shows a warning in the last 20 seconds before the screen returns to
 // start. Before that it is empty, so the countdown does not distract.
 func (a *app) hint() string {
-	if a.screen == screenHome || a.touchedAt.IsZero() || a.staffOpen {
+	if a.screen == screenHome || a.screen == screenTicket || a.touchedAt.IsZero() || a.staffOpen {
 		return ""
 	}
 	left := idleTimeout - a.now.Sub(a.touchedAt)
@@ -663,7 +663,9 @@ func (a *app) actions() screenActions {
 		if a.result == nil {
 			return screenActions{back: &navAction{label: "Kembali", fn: a.reset}}
 		}
-		return screenActions{primary: &navAction{label: "Selesai", fn: a.reset}}
+		// The finished button sits below the number in the ticket body; the
+		// bottom action bar is empty here.
+		return screenActions{}
 	}
 	return screenActions{}
 }
@@ -935,6 +937,11 @@ func (a *app) ticket(c *ui.Context) {
 				// by staff at the counter.
 				ui.Text(c, "Pendaftaran data dilakukan di loket.").
 					FontSize(20).TextColor(t.TextMuted)
+			}
+			if ui.PrimaryButton(c.Key("ticket-done"), a.ticketResetLabel()).
+				FontSize(24).Height(72).Width(360).Clicked() {
+				a.touch()
+				a.reset()
 			}
 		})
 	})
