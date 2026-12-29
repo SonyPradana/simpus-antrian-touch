@@ -421,7 +421,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Sim
 |---|---|---|
 | 1. Start | two buttons: has identity / new patient | goes to screen 2 or straight to screen 4 (`mode=blank`) |
 | 2. Identity | one box: RM number / NIK / BPJS number + numeric keyboard in phone layout (1-2-3 on top, 0 at the bottom). Enter in the box searches | `POST /apm/lookup` (`pcare=false`) |
-| 3. Confirmation | name, RM no., birth date + age, address, guarantee from SIMPUS | "Bukan Saya" goes back, or continue |
+| 3. Confirmation | name, RM no., birth date, age, address, guarantee from SIMPUS | "Bukan Saya" goes back, or continue |
 | 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon | `GET /apm/poli` |
 | 5. Doctor | today's doctors + practice hours + remaining quota | `GET /apm/dokter?poli_id=` |
 | 6. Summary | all choices + guarantee | `POST /apm/queue` |

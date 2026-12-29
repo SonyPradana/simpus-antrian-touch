@@ -754,10 +754,10 @@ func (a *app) patientCard(c *ui.Context, res *LookupResult) {
 			if _, ok := parseCardDate(p.TanggalLahir); ok {
 				born = formatCardDate(p.TanggalLahir, a.now)
 			}
-			if age := ageText(p.TanggalLahir, "", a.now); age != "" {
-				born += " · " + age
-			}
 			a.patientRow(c, "Tanggal lahir", born, t.Text)
+			if age := ageDetailText(p.TanggalLahir, a.now); age != "" {
+				a.patientRow(c, "Usia", age, t.Text)
+			}
 		}
 		addr := p.Alamat
 		if p.Desa != "" {
