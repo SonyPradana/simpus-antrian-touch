@@ -45,9 +45,10 @@ type cardData struct {
 	// so the row can be switched back on, but it is only drawn when this is
 	// true. Default false.
 	ShowLocation bool
-	// Guarantor is the raw patient.jenis_pasien (for example "BPJS NON PBI
-	// FASKES LUAR"), with a NONAKTIF note when BPJS is inactive. It falls
-	// back to bpjs.jenis_peserta, then BPJS/UMUM.
+	// Guarantor is patient.jenis_pasien from SIMPUS, trimmed and uppercased
+	// for readability. An empty value prints UMUM. A verified inactive BPJS
+	// card adds a NONAKTIF note. The screen keeps its own formatting through
+	// guaranteeOf; this field is only for paper.
 	Guarantor  string
 	Waiting    int
 	Blank      bool
@@ -109,7 +110,7 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 		// no patient section at all; identity is completed at the counter.
 		c.PatientName, c.BirthDate, c.Age, c.NoRM, c.Alamat, c.Guarantor = "", "", "", "", "", ""
 	} else {
-		c.Guarantor = guaranteeOf(res.Patient, res.BPJS)
+		c.Guarantor = printedGuarantee(res.Patient, res.BPJS)
 	}
 
 	// Detail only when the server really returned an existing patient. A
@@ -138,7 +139,7 @@ func sampleCard(cfg *Config, now time.Time) cardData {
 		Age:         "78 tahun",
 		NoRM:        "0012345",
 		Alamat:      "Dusun Keji RT 02 RW 03, Desa Keji",
-		Guarantor:   "BPJS NON PBI FASKES LUAR",
+		Guarantor:   "PBI LUAR",
 		Waiting:     3,
 		Sample:      true,
 		PrintedAt:   now,
@@ -174,6 +175,27 @@ func guaranteeOf(p *Patient, b *BPJSStatus) string {
 		return jenis + " (NONAKTIF)"
 	}
 	return jenis
+}
+
+// printedGuarantee formats the JAMINAN row for paper. It deliberately differs
+// from guaranteeOf: the screen keeps showing SIMPUS data as returned, while the
+// paper uses the same patient.jenis_pasien value trimmed and uppercased for
+// readability. SIMPUS may have more than the two common PBI labels, so no
+// whitelist or normalization table is used. An empty value becomes UMUM, and a
+// verified inactive BPJS card keeps the NONAKTIF note.
+func printedGuarantee(p *Patient, b *BPJSStatus) string {
+	if p == nil {
+		return "UMUM"
+	}
+	jenis := strings.TrimSpace(p.JenisPasien)
+	if jenis == "" {
+		return "UMUM"
+	}
+	label := strings.ToUpper(jenis)
+	if bpjsInactive(p, b) {
+		label += " (NONAKTIF)"
+	}
+	return label
 }
 
 // bpjsInactive is true only when the BPJS check ran and said the card is

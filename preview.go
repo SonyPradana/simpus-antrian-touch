@@ -96,7 +96,7 @@ func previewCard(faskes, lokasi string, now time.Time) cardData {
 		Age:          "78 tahun",
 		NoRM:         "0012345",
 		Alamat:       "Dusun Keji RT 02 RW 03, Desa Keji",
-		Guarantor:    "BPJS NON PBI FASKES LUAR",
+		Guarantor:    "PBI LUAR",
 		Waiting:      12,
 		PrintedAt:    now,
 		Variant:      variantDetail,
