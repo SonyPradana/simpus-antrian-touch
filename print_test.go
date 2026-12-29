@@ -291,10 +291,14 @@ func TestPrintedGuarantee(t *testing.T) {
 		{"empty SIMPUS type falls back to UMUM", &Patient{}, nil, "UMUM"},
 		{"nil patient falls back to UMUM", nil, nil, "UMUM"},
 		{"bpjs participant is not a fallback", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, JenisPeserta: "PBI"}, "UMUM"},
-		{"mixed-case SIMPUS type is uppercased", &Patient{JenisPasien: "pbi luar"}, nil, "PBI LUAR"},
-		{"arbitrary SIMPUS type is kept", &Patient{JenisPasien: "Bpjs Non Pbi Faskes Luar"}, nil, "BPJS NON PBI FASKES LUAR"},
+		{"01 Umum", &Patient{JenisPasien: "Umum"}, nil, "UMUM"},
+		{"02 BPJS PBI", &Patient{JenisPasien: "BPJS PBI"}, nil, "BPJS PBI"},
+		{"03 BPJS NON PBI", &Patient{JenisPasien: "BPJS NON PBI"}, nil, "BPJS NON PBI"},
+		{"07 Umum - Luar Wilayah", &Patient{JenisPasien: "Umum - Luar Wilayah"}, nil, "UMUM - LUAR WILAYAH"},
+		{"09 BPJS PBI Faskes Luar", &Patient{JenisPasien: "BPJS PBI Faskes Luar"}, nil, "BPJS PBI FASKES LUAR"},
+		{"10 BPJS NON PBI Faskes Luar", &Patient{JenisPasien: "BPJS NON PBI Faskes Luar"}, nil, "BPJS NON PBI FASKES LUAR"},
 		{"inactive BPJS note is kept", &Patient{JenisPasien: "BPJS PBI", IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS PBI (NONAKTIF)"},
-		{"inactive non-BPJS is not marked", &Patient{JenisPasien: "umum"}, &BPJSStatus{Aktif: &inactive}, "UMUM"},
+		{"inactive non-BPJS is not marked", &Patient{JenisPasien: "Umum"}, &BPJSStatus{Aktif: &inactive}, "UMUM"},
 	}
 	for _, c := range cases {
 		if got := printedGuarantee(c.p, c.b); got != c.want {

@@ -187,7 +187,7 @@ Each field on the card comes from one place:
 | `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id`. Hidden unless `print.show_lokasi` is `true` |
 | `ALAMAT` | `patient.alamat`, the domicile address in SIMPUS (detail card only) |
 | `NO. RM` | `patient.no_rm`, digits only: `0012345`, not `00-12-345` |
-| `JAMINAN` | `patient.jenis_pasien` from SIMPUS, trimmed and uppercased for readability. SIMPUS may send any patient type, so it is not limited to a fixed list. An empty value prints `UMUM`; a verified inactive BPJS card adds `(NONAKTIF)` |
+| `JAMINAN` | `patient.jenis_pasien` from SIMPUS, trimmed and uppercased for readability. SIMPUS may send any patient type, for example `UMUM`, `BPJS PBI`, `BPJS NON PBI`, `UMUM - LUAR WILAYAH`, `BPJS PBI FASKES LUAR`, or `BPJS NON PBI FASKES LUAR`. An empty value prints `UMUM`; a verified inactive BPJS card adds `(NONAKTIF)` |
 
 The header is local deployment data. `bpjs.nama_provider` is the faskes that
 issued the BPJS card, not this puskesmas, so it is never used as the header.

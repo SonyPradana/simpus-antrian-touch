@@ -139,7 +139,7 @@ func sampleCard(cfg *Config, now time.Time) cardData {
 		Age:         "78 tahun",
 		NoRM:        "0012345",
 		Alamat:      "Dusun Keji RT 02 RW 03, Desa Keji",
-		Guarantor:   "PBI LUAR",
+		Guarantor:   "BPJS PBI FASKES LUAR",
 		Waiting:     3,
 		Sample:      true,
 		PrintedAt:   now,
