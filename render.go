@@ -480,6 +480,36 @@ func (l *layout) infoRow(label, value string, valueSize int) {
 	l.y += l.dottedHeight()
 }
 
+// infoRowWrap is infoRow for a value that must stay readable in full. The
+// guarantee row can be longer than one line ("BPJS NON PBI FASKES LUAR
+// (NONAKTIF)"), and truncating it would hide the non-active marker. It wraps
+// into a second line instead, aligned under the first value.
+func (l *layout) infoRowWrap(label, value string, valueSize int) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	r := l.r
+	top := l.y
+	labelSize := 20
+	avail := r.contentW - labelColumn
+
+	lines, size := fitWrapped(value, fontPlexBold, valueSize, 20, 0, avail, 2)
+	if len(lines) == 0 {
+		return
+	}
+
+	baseline := top + max(ascent(fontPlex, labelSize), ascent(fontPlexBold, size))
+	r.text(r.x0, baseline, strings.ToUpper(label), fontPlex, labelSize, 1, false)
+	for i, line := range lines {
+		r.text(r.x0+labelColumn, baseline+i*lineHeight(fontPlexBold, size), line, fontPlexBold, size, 0, false)
+	}
+	h := max(lineHeight(fontPlex, labelSize), lineHeight(fontPlexBold, size)*len(lines))
+	l.y = top + h + l.rowGap()
+	r.dotted(r.x0, l.y, r.contentW, l.dottedHeight())
+	l.y += l.dottedHeight()
+}
+
 func (l *layout) twoColRow(l1, v1, l2, v2 string) {
 	rightW := (l.r.contentW - twoColumnGap) / 2
 	l.twoColRowWidths(l1, v1, l2, v2, rightW)
@@ -653,13 +683,23 @@ func (l *layout) centeredLine(text string, size int) {
 	l.y = baseline + descent(fontPlex, size)
 }
 
-func (l *layout) footer(waiting int, patient bool) {
+func (l *layout) footer(waiting int, patient, fallback bool) {
 	r := l.r
 	titleSize, noteSize, noteGap, after := 22, 20, 6, 12
 	if l.detail {
 		titleSize, noteSize, noteGap, after = 20, 18, 4, 6
 	}
 	h := lineHeight(fontPlexBold, titleSize) + noteGap + lineHeight(fontPlex, noteSize) + after
+	if fallback {
+		// A fallback number is blank in SIMPUS, so the paper must tell the
+		// counter to register the saved identity. Both sheets carry it. One
+		// line is enough; the non-active status is already on JAMINAN.
+		title := "NOMOR BARU - DAFTAR DI LOKET"
+		s, size := fitText(title, fontPlexBold, titleSize, 20, 0, r.contentW)
+		r.textCentered(l.y+ascent(fontPlexBold, size), s, fontPlexBold, size, 0, false)
+		l.y += lineHeight(fontPlexBold, size) + after
+		return
+	}
 	if patient {
 		line := fmt.Sprintf("Di depan Anda: %d antrian", waiting)
 		s, size := fitText(line, fontPlexBold, titleSize, 20, 0, r.contentW)
@@ -681,9 +721,10 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 	r := newRenderer(opts.WidthDots)
 
 	variant := c.Variant
-	if c.Blank || strings.TrimSpace(c.PatientName) == "" {
+	if (c.Blank && !c.FallbackNonAktif) || strings.TrimSpace(c.PatientName) == "" {
 		// A blank/new patient, or a card without a patient name, never gets
 		// the patient-data block, even if a caller forces detail for preview.
+		// The BPJS fallback keeps its saved identity on a detail card.
 		variant = variantCompact
 	}
 	detail := variant == variantDetail
@@ -751,7 +792,7 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		l.stackedField("NAMA", c.PatientName, 30)
 		l.stackedPair("ALAMAT", c.Alamat, "NO. RM", c.NoRM)
 		l.twoColRowWidths("TGL. LAHIR", c.BirthDate, "USIA", c.Age, detailRightWidth)
-		l.infoRow("JAMINAN", c.Guarantor, 24)
+		l.infoRowWrap("JAMINAN", c.Guarantor, 24)
 	}
 
 	footerGap := 12
@@ -759,7 +800,7 @@ func renderCard(c cardData, sheet sheetKind, opts renderOptions) renderedCard {
 		footerGap = 6
 	}
 	l.gap(footerGap)
-	l.footer(c.Waiting, sheet == sheetPatient)
+	l.footer(c.Waiting, sheet == sheetPatient, c.FallbackNonAktif)
 	l.gap(6)
 	r.cutLine(l.y)
 	l.y += 8

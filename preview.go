@@ -64,6 +64,16 @@ func runPreview(args []string) error {
 			return err
 		}
 
+		fallback := base
+		fallback.Blank = true
+		fallback.FallbackNonAktif = true
+		fallback.Guarantor = "BPJS PBI FASKES LUAR (NONAKTIF)"
+		fallback.Variant = variantDetail
+		if err := writePreviewSet(*out, "kartu-detail-bpjs-nonaktif", fallback,
+			renderOptions{WidthDots: *width}); err != nil {
+			return err
+		}
+
 		sample := sampleCard(&Config{Print: PrintConfig{
 			Puskesmas:  *faskes,
 			ShowLokasi: strings.TrimSpace(*lokasi) != "",

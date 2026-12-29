@@ -173,7 +173,9 @@ switch:
   shares the narrow right column with `USIA`, so the two line up. The address
   stays on one line by shrinking its font to 20 dots and only wraps to a second
   line when it is still too wide, which on 58 mm paper means a genuinely long
-  address.
+  address. A BPJS-inactive fallback also uses the detail layout: the queue
+  itself is `mode=blank`, but the paper keeps the identity saved from the
+  lookup so the counter can match the patient to the new number.
 - **compact**: a new patient, a blank queue, a fallback without patient data,
   or an incomplete result. It stops before DATA PASIEN and prints only the
   queue details and time to the minute (`08.14`). There is no blank patient
@@ -187,7 +189,7 @@ Each field on the card comes from one place:
 | `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id`. Hidden unless `print.show_lokasi` is `true` |
 | `ALAMAT` | `patient.alamat`, the domicile address in SIMPUS (detail card only) |
 | `NO. RM` | `patient.no_rm`, digits only: `0012345`, not `00-12-345` |
-| `JAMINAN` | `patient.jenis_pasien` from SIMPUS, trimmed and uppercased for readability. SIMPUS may send any patient type, for example `UMUM`, `BPJS PBI`, `BPJS NON PBI`, `UMUM - LUAR WILAYAH`, `BPJS PBI FASKES LUAR`, or `BPJS NON PBI FASKES LUAR`. An empty value prints `UMUM`; a verified inactive BPJS card adds `(NONAKTIF)` |
+| `JAMINAN` | `patient.jenis_pasien` from SIMPUS, trimmed and uppercased for readability. SIMPUS may send any patient type, for example `UMUM`, `BPJS PBI`, `BPJS NON PBI`, `UMUM - LUAR WILAYAH`, `BPJS PBI FASKES LUAR`, or `BPJS NON PBI FASKES LUAR`. An empty value prints `UMUM`; a verified inactive BPJS card adds `(NONAKTIF)`. On a BPJS-inactive fallback the saved identity is printed with the SIMPUS label and `(NONAKTIF)` |
 
 The header is local deployment data. `bpjs.nama_provider` is the faskes that
 issued the BPJS card, not this puskesmas, so it is never used as the header.
@@ -337,8 +339,8 @@ PNG plus PDF:
 go run . preview -out preview
 ```
 
-It produces both variants, both sheets, a blank compact card and the sample
-card. The PDF pages are 58 mm wide at the default 384 dots, with the raster
+It produces both variants, both sheets, a blank compact card, the BPJS-inactive
+fallback card and the sample card. The PDF pages are 58 mm wide at the default 384 dots, with the raster
 centred exactly where the thermal printer would put it. Print the PDF at
 **100% / Actual size**, not “Fit to page”, if the paper check needs to match
 the real width. PNG files are 440 px wide including the 28-dot design margins
@@ -423,7 +425,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Sim
 | 3. Confirmation | name, RM no., birth date, age, address, guarantee from SIMPUS | "Bukan Saya" goes back, or continue |
 | 4. Polyclinic | two-column grid of active polyclinics, each with a cluster icon | `GET /apm/poli` |
 | 5. Doctor | today's doctors + practice hours + remaining quota | `GET /apm/dokter?poli_id=` |
-| 6. Summary | all choices + guarantee | `POST /apm/queue` |
+| 6. Summary | all choices + guarantee | `POST /apm/queue`; a BPJS-inactive answer stays on this screen for two attempts, then the next press takes a blank/new number |
 | 7. Number | large queue code, polyclinic, doctor, remaining queue | "Selesai" below the number returns to screen 1; also returns automatically after `ticket_reset_seconds` (default 10) |
 
 Rules that bind the code:
@@ -459,6 +461,15 @@ Rules that bind the code:
 - `mode=blank` does **not** send an identity or `petugas_id`; the server
   rejects it with `400 INVALID_INPUT`.
 - `pcare=true` at registration so that "Nama Faskes" is filled in SIMPUS.
+- **BPJS inactive at the queue step.** When `POST /apm/queue` returns
+  `BPJS_INACTIVE` for an existing patient, the kiosk stays on the summary and
+  shows the existing error. The patient can press the same button again or
+  press Batal. After two such answers, the next press takes `mode=blank` with
+  the same poli, doctor and poscheck, without identity or `petugas_id`. The
+  system queue is new/blank; the paper keeps the identity saved from the
+  lookup, prints the SIMPUS guarantee with `(NONAKTIF)`, and adds the footer
+  note `NOMOR BARU - DAFTAR DI LOKET`. The saved patient data lives in memory
+  for that session only.
 - `ALREADY_REGISTERED` (409) is not a failure: the number from
   `data.antrian.kode` is still shown with the note "sudah terdaftar".
 - `QUEUE_BUSY` is retried after 1s, then 2s, before giving up.

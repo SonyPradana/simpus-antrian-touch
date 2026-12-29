@@ -249,6 +249,168 @@ func (m *alreadyRegisteredAPI) Queue(context.Context, QueueBody) (*QueueResult, 
 	}
 }
 
+// inactiveBPJSAPI imitates an existing patient whose BPJS card always comes
+// back inactive. The third press must stop asking for registration and take a
+// blank/new number instead.
+type inactiveBPJSAPI struct {
+	mockAPI
+	registrations int
+	blanks        int
+	lastBody      QueueBody
+}
+
+func (m *inactiveBPJSAPI) Queue(ctx context.Context, body QueueBody) (*QueueResult, error) {
+	m.lastBody = body
+	if body.Mode == "blank" {
+		m.blanks++
+		return m.mockAPI.Queue(ctx, body)
+	}
+	m.registrations++
+	return nil, &APIError{
+		Status:  422,
+		Code:    "BPJS_INACTIVE",
+		Message: "kepersertaan BPJS pasien tidak aktif",
+	}
+}
+
+// The first two BPJS_INACTIVE answers stay on the summary with the existing
+// error. The third press takes a blank number and the paper keeps the identity.
+func TestBPJSInactiveFallsBackOnThirdAttempt(t *testing.T) {
+	a := testApp()
+	api := &inactiveBPJSAPI{}
+	a.api = api
+	tt := newTester(a)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6",
+		"Cari", "Ya, Ini Saya", "Poli Umum", "dr. Contoh Satu")
+
+	clickAll(t, tt, "Ambil Nomor Antrian")
+	if a.screen != screenSummary {
+		t.Fatalf("screen %d, want summary after attempt 1", a.screen)
+	}
+	if api.registrations != 1 || api.blanks != 0 {
+		t.Fatalf("registrations=%d blanks=%d, want 1/0 after attempt 1",
+			api.registrations, api.blanks)
+	}
+	if !tt.HasText("Kartu BPJS tidak aktif") {
+		t.Errorf("existing error text is missing, texts: %q", tt.Texts())
+	}
+
+	clickAll(t, tt, "Ambil Nomor Antrian")
+	if a.screen != screenSummary {
+		t.Fatalf("screen %d, want summary after attempt 2", a.screen)
+	}
+	if api.registrations != 2 || api.blanks != 0 {
+		t.Fatalf("registrations=%d blanks=%d, want 2/0 after attempt 2",
+			api.registrations, api.blanks)
+	}
+
+	clickAll(t, tt, "Ambil Nomor Antrian")
+	if a.screen != screenTicket {
+		t.Fatalf("screen %d, want ticket after attempt 3", a.screen)
+	}
+	if api.registrations != 2 || api.blanks != 1 {
+		t.Errorf("registrations=%d blanks=%d, want 2/1 after attempt 3",
+			api.registrations, api.blanks)
+	}
+	if a.result == nil || a.result.Mode != "blank" || !a.result.FallbackNonAktif {
+		t.Fatalf("result %+v, want blank BPJS fallback", a.result)
+	}
+	if a.result.Patient == nil || a.result.Patient.Nama != "Pasien Contoh" {
+		t.Errorf("paper identity %+v, want the saved lookup patient", a.result.Patient)
+	}
+	if a.result.BPJS == nil || a.result.BPJS.Aktif == nil || *a.result.BPJS.Aktif {
+		t.Errorf("BPJS status %+v, want verified inactive", a.result.BPJS)
+	}
+	if a.errMsg != "" {
+		t.Errorf("error still shown on the ticket: %q", a.errMsg)
+	}
+
+	// The blank request follows the server rule: no identity and no petugas.
+	if api.lastBody.Mode != "blank" ||
+		api.lastBody.NoRM != "" || api.lastBody.NIK != "" || api.lastBody.NoBPJS != "" ||
+		api.lastBody.PetugasID != "" {
+		t.Errorf("fallback body carries identity/staff: %+v", api.lastBody)
+	}
+	if api.lastBody.PoliID != "01" || api.lastBody.KodeDokter != "00001" || api.lastBody.PoscheckID != "01" {
+		t.Errorf("fallback lost poli/doctor/poscheck: %+v", api.lastBody)
+	}
+
+	// The screen keeps the existing blank message; only the paper carries the
+	// saved identity and the non-active note.
+	if !tt.HasText("Pendaftaran data dilakukan di loket.") {
+		t.Errorf("blank ticket note is missing, texts: %q", tt.Texts())
+	}
+	c := cardFromQueue(a.result, a.cfg, a.now)
+	if c.Guarantor != "BPJS NON PBI FASKES LUAR (NONAKTIF)" {
+		t.Errorf("guarantor %q, want the SIMPUS label with NONAKTIF", c.Guarantor)
+	}
+	if c.Variant != variantDetail || c.PatientName == "" {
+		t.Errorf("fallback card %+v, want detail card with identity", c)
+	}
+}
+
+// A success on the second attempt is a normal registration; it must not jump
+// to the blank fallback.
+type oneInactiveThenSuccessAPI struct {
+	mockAPI
+	calls int
+}
+
+func (m *oneInactiveThenSuccessAPI) Queue(ctx context.Context, body QueueBody) (*QueueResult, error) {
+	m.calls++
+	if body.Mode == "registration" && m.calls == 1 {
+		return nil, &APIError{
+			Status:  422,
+			Code:    "BPJS_INACTIVE",
+			Message: "kepersertaan BPJS pasien tidak aktif",
+		}
+	}
+	return m.mockAPI.Queue(ctx, body)
+}
+
+func TestBPJSInactiveRetryCanStillRegister(t *testing.T) {
+	a := testApp()
+	api := &oneInactiveThenSuccessAPI{}
+	a.api = api
+	tt := newTester(a)
+
+	clickAll(t, tt, "Punya Nomor RM / NIK / BPJS", "1", "2", "3", "4", "5", "6",
+		"Cari", "Ya, Ini Saya", "Poli Umum", "dr. Contoh Satu")
+
+	clickAll(t, tt, "Ambil Nomor Antrian")
+	if a.screen != screenSummary || a.errMsg == "" {
+		t.Fatalf("screen %d err %q, want summary with the BPJS error", a.screen, a.errMsg)
+	}
+
+	clickAll(t, tt, "Ambil Nomor Antrian")
+	if a.screen != screenTicket {
+		t.Fatalf("screen %d, want ticket after a successful retry", a.screen)
+	}
+	if a.result == nil || a.result.Mode != "registration" || a.result.FallbackNonAktif {
+		t.Fatalf("result %+v, want a normal registration on retry", a.result)
+	}
+	if a.fallbackActive {
+		t.Error("a successful retry must not leave the fallback armed")
+	}
+}
+
+// A new identity starts a fresh attempt sequence.
+func TestBPJSInactiveAttemptsResetOnNewSearch(t *testing.T) {
+	a := testApp()
+	a.bpjsInactiveAttempts = maxBPJSInactiveAttempts
+	a.fallbackActive = true
+	a.fallbackPatient = &Patient{Nama: "Pasien Lama"}
+	a.digits = "123456"
+
+	a.search()
+
+	if a.bpjsInactiveAttempts != 0 || a.fallbackActive || a.fallbackPatient != nil {
+		t.Errorf("fallback state survived a new search: attempts=%d active=%t patient=%+v",
+			a.bpjsInactiveAttempts, a.fallbackActive, a.fallbackPatient)
+	}
+}
+
 // Staff dialog: Batal means stay on screen, Keluar closes the app.
 func TestStaffDialogCancelAndQuit(t *testing.T) {
 	a := testApp()
