@@ -296,6 +296,65 @@ func ageText(dob, queueDate string, now time.Time) string {
 	return fmt.Sprintf("%d tahun", years)
 }
 
+// ageDetailText is the full age for the identity confirmation screen:
+// calendar years, months, and days at the reference time (the kiosk's local
+// clock). Zero units are left out, but a baby born today still shows "0 hari".
+// A future or invalid birth date has no age yet. Month ends are clamped, so a
+// 29 February or 31st birthday never overflows into the next month.
+func ageDetailText(dob string, now time.Time) string {
+	birth, ok := parseCardDate(dob)
+	if !ok || now.IsZero() {
+		return ""
+	}
+	by, bm, bd := birth.Date()
+	ry, rm, rd := now.Date()
+	at := func(year int, month time.Month, day int) time.Time {
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	}
+	today := at(ry, rm, rd)
+	if at(by, bm, bd).After(today) {
+		return ""
+	}
+
+	// monthsAfter is the anniversary of the original birth day, shifted by n
+	// calendar months. The day is clamped to the end of a shorter month.
+	monthsAfter := func(year, n int) time.Time {
+		total := int(bm) - 1 + n
+		y := year + total/12
+		m := time.Month(total%12 + 1)
+		d := bd
+		if last := at(y, m+1, 0).Day(); d > last {
+			d = last
+		}
+		return at(y, m, d)
+	}
+
+	years := ry - by
+	if monthsAfter(by+years, 0).After(today) {
+		years--
+	}
+	months := 0
+	for months < 11 && !monthsAfter(by+years, months+1).After(today) {
+		months++
+	}
+	days := int(today.Sub(monthsAfter(by+years, months)) / (24 * time.Hour))
+
+	parts := make([]string, 0, 3)
+	if years > 0 {
+		parts = append(parts, fmt.Sprintf("%d tahun", years))
+	}
+	if months > 0 {
+		parts = append(parts, fmt.Sprintf("%d bulan", months))
+	}
+	if days > 0 {
+		parts = append(parts, fmt.Sprintf("%d hari", days))
+	}
+	if len(parts) == 0 {
+		return "0 hari"
+	}
+	return strings.Join(parts, " ")
+}
+
 // formatRM keeps only the digits. Staff asked for the plain number on the
 // card: 0012345, not the old 00-12-345 grouping.
 func formatRM(s string) string {

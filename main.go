@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -80,6 +81,13 @@ type app struct {
 	// screen uses the same clock as the timer, including under test.
 	now time.Time
 
+	// ticketLeft is the remaining time before the ticket screen resets
+	// itself. ticketLastTick is the last frame time counted into it and is
+	// zero while the staff dialog pauses the countdown.
+	ticketLeft     time.Duration
+	ticketCounting bool
+	ticketLastTick time.Time
+
 	// staffOpen shows the staff dialog. While open, the idle timer stops
 	// so staff are not thrown back to the start screen while working.
 	staffOpen bool
@@ -108,140 +116,7 @@ type app struct {
 func newApp(cfg *Config, lg *Logger, api apiClient) *app {
 	// windowed: true means the window is already normal; do not show a mode
 	// switch button that changes nothing.
-	return &app{cfg: cfg, log: lg, api: api, theme: LotusTheme(), fullscreen: !cfg.Windowed}
-}
-
-func (a *app) view(c *ui.Context) {
-	c.SetTheme(a.theme)
-	a.tick(c)
-	t := c.Theme()
-
-	// Escape hatch for staff who plug in a keyboard: Ctrl+Alt+Q.
-	c.OnWindowShortcut(ui.Ctrl|ui.Alt, ui.KeyQ, func() {
-		a.log.Event("pintasan petugas: Ctrl+Alt+Q")
-		a.staffOpen = true
-	})
-
-	ui.Column(c).Fill().Padding(28).Gap(18).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Antrian Pendaftaran").FontSize(26).Bold()
-			ui.Spacer(c)
-			ui.Text(c, a.hint()).FontSize(16).TextColor(t.TextMuted)
-		})
-		ui.Divider(c)
-
-		ui.Column(c).Grow(1).Gap(18).Children(func() {
-			a.body(c)
-		})
-
-		if a.errMsg != "" {
-			ui.Row(c).Gap(16).Padding(16).Radius(12).
-				Background(t.Danger.Alpha(0.12)).Children(func() {
-				ui.Text(c, a.errMsg).FontSize(18).TextColor(t.Danger).Grow(1)
-				if ui.Button(c.Key("dismiss"), "Tutup").FontSize(16).Clicked() {
-					a.touch()
-					a.errMsg = ""
-				}
-			})
-		}
-		a.footer(c)
-	})
-	a.staffDialog(c)
-}
-
-// staffDialog is the staff menu: switch display mode, then exit. A closed
-// kiosk cannot be used until staff run it again, so one extra tap is cheap.
-func (a *app) staffDialog(c *ui.Context) {
-	ui.Modal(c, &a.staffOpen, func() {
-		ui.Column(c).Gap(16).Width(560).Children(func() {
-			ui.Text(c, "Menu Petugas").FontSize(26).Bold()
-
-			// Mode switch on top, exit at the bottom: staff who open this dialog
-			// far more often want to shrink the window than to close the
-			// kiosk, and a destructive button should not be the one nearest the
-			// thumb.
-			a.windowModeRow(c)
-			a.printerRow(c)
-			ui.Divider(c)
-
-			ui.Text(c, "Kiosk tidak bisa dipakai pasien sampai aplikasi dijalankan lagi.").
-				FontSize(18).TextColor(c.Theme().TextMuted)
-			ui.Row(c).Gap(16).Justify(ui.End).Children(func() {
-				// Highlight "Batal": an accidental tap on the primary button
-				// must mean staying on screen, not closing the kiosk.
-				if ui.PrimaryButton(c.Key("staff-cancel"), "Batal").FontSize(20).Height(64).Clicked() {
-					a.staffOpen = false
-				}
-				if ui.Button(c.Key("staff-quit"), "Keluar").FontSize(20).Height(64).
-					TextColor(c.Theme().Danger).Clicked() {
-					if a.quit != nil {
-						a.quit()
-					}
-				}
-			})
-		})
-	})
-}
-
-// windowModeRow provides a way out of full screen, and back in: one
-// button whose label follows the current mode, so staff do not have to tell
-// two buttons apart.
-//
-// The dialog deliberately stays open after a press. The label changes
-// immediately, so staff see the press landed and can flip it back right away
-// if it was the wrong one.
-func (a *app) windowModeRow(c *ui.Context) {
-	// With "windowed": true the window is already normal, so the button is
-	// pointless. In tests a.setFullscreen is nil: there is no real window to
-	// move, and a button with no effect is worse than none.
-	if a.cfg.Windowed || a.setFullscreen == nil {
-		return
-	}
-	label, action := "Layar penuh", "Pakai jendela biasa"
-	if !a.fullscreen {
-		label, action = "Jendela biasa", "Kembali ke layar penuh"
-	}
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Tampilan: "+label).FontSize(18).TextColor(c.Theme().TextMuted).Grow(1)
-		if ui.Button(c.Key("staff-window-mode"), action).FontSize(18).Height(56).Clicked() {
-			a.setFullscreenMode(!a.fullscreen)
-		}
-	})
-}
-
-// setFullscreenMode changes the display mode through one door, so app
-// state and the MyGo window never disagree.
-func (a *app) setFullscreenMode(fullscreen bool) {
-	a.fullscreen = fullscreen
-	if a.setFullscreen != nil {
-		a.setFullscreen(fullscreen)
-	}
-	a.log.Event("tampilan: layar penuh=%t", fullscreen)
-}
-
-// printerRow shows which printer is configured and prints a sample card on
-// demand. Printing is deliberately silent, so a printer that has been
-// unplugged would otherwise go unnoticed until a patient complains.
-func (a *app) printerRow(c *ui.Context) {
-	if a.prn == nil {
-		ui.Text(c, "Printer: mati, nomor hanya tampil di layar").
-			FontSize(18).TextColor(c.Theme().TextMuted)
-		return
-	}
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-		header := "PUSKESMAS (isi print.puskesmas)"
-		if name := a.cfg.printPuskesmas(); name != "" {
-			header = name
-		}
-		ui.Text(c, "Printer: "+a.prn.String()+"  ·  Header: "+header).
-			FontSize(18).TextColor(c.Theme().TextMuted).Grow(1)
-		if ui.Button(c.Key("staff-print-test"), "Tes cetak").FontSize(18).Height(56).Clicked() {
-			a.testPrint()
-		}
-	})
-	if a.printNote != "" {
-		ui.Text(c, a.printNote).FontSize(16).TextColor(c.Theme().TextMuted)
-	}
+	return &app{cfg: cfg, log: lg, api: api, theme: themeFor(cfg.Theme), fullscreen: !cfg.Windowed}
 }
 
 // testPrint sends a sample card. The result is shown in the dialog and
@@ -264,14 +139,85 @@ func (a *app) testPrint() {
 	})
 }
 
-// tick maintains the 120-second timer. Every frame still far from the limit
-// requests one more frame, so the countdown runs even while the patient is idle.
+// ticketResetDuration is the configured wait before the ticket screen resets.
+func (a *app) ticketResetDuration() time.Duration {
+	return time.Duration(a.cfg.ticketResetSeconds()) * time.Second
+}
+
+// ticketNextTick is the delay to the next visible second change: the label
+// uses ceil(remaining), so the next tick is when it drops by one.
+func ticketNextTick(left time.Duration) time.Duration {
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	d := left - time.Duration(secs-1)*time.Second
+	if d <= 0 {
+		return time.Second
+	}
+	return d
+}
+
+// ticketResetLabel is the Selesai button label with the remaining seconds.
+func (a *app) ticketResetLabel() string {
+	left := a.ticketLeft
+	if !a.ticketCounting {
+		left = a.ticketResetDuration()
+	}
+	secs := int((left + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return fmt.Sprintf("Selesai (%d)", secs)
+}
+
+// tick maintains the 120-second idle timer and the ticket countdown. Every
+// frame still far from the limit requests one more frame, so both run while
+// the patient is idle.
 func (a *app) tick(c *ui.Context) {
 	now := c.Now()
 	a.now = now
 	if a.touchedAt.IsZero() {
 		a.touchedAt = now
 	}
+
+	// The ticket countdown starts when the number appears and ignores touches.
+	// While the staff dialog is open it pauses: the elapsed time is counted up
+	// to the frame that opened the dialog, then the clock is frozen until the
+	// dialog closes.
+	if a.screen == screenTicket && a.result != nil {
+		if a.staffOpen {
+			if !a.ticketLastTick.IsZero() {
+				if elapsed := now.Sub(a.ticketLastTick); elapsed > 0 {
+					a.ticketLeft -= elapsed
+				}
+				a.ticketLastTick = time.Time{}
+			}
+			a.touchedAt = now
+			return
+		}
+		if !a.ticketCounting {
+			a.ticketCounting = true
+			a.ticketLeft = a.ticketResetDuration()
+		}
+		if a.ticketLastTick.IsZero() {
+			a.ticketLastTick = now
+		} else {
+			if elapsed := now.Sub(a.ticketLastTick); elapsed > 0 {
+				a.ticketLeft -= elapsed
+			}
+			a.ticketLastTick = now
+		}
+		if a.ticketLeft <= 0 {
+			a.log.Event("tiket: reset otomatis")
+			a.reset()
+			a.touchedAt = now
+			return
+		}
+		c.After(ticketNextTick(a.ticketLeft))
+		return
+	}
+
 	// While the staff menu is open, the screen must not reset itself: staff
 	// are working, it is not a patient who left.
 	if a.staffOpen {
@@ -308,6 +254,51 @@ func (a *app) reset() {
 	a.result = nil
 	a.busy = false
 	a.errMsg = ""
+	a.ticketLeft = 0
+	a.ticketCounting = false
+	a.ticketLastTick = time.Time{}
+}
+
+// cancel is the one-tap way back to the start screen. It is deliberately
+// separate from goBack: going back keeps the session, cancel throws it away.
+func (a *app) cancel() {
+	a.touch()
+	a.log.Event("batal ditekan di layar %d", a.screen)
+	a.reset()
+}
+
+// goBack moves one screen back without clearing the digits. A list screen
+// that is still loading bumps gen, so a late answer cannot move the patient
+// to a screen they already left.
+func (a *app) goBack() {
+	a.touch()
+	a.errMsg = ""
+	switch a.screen {
+	case screenConfirm:
+		a.lookupRes = nil
+		a.screen = screenIdentify
+	case screenPoli:
+		a.gen++
+		a.busy = false
+		if a.blank || a.lookupRes == nil {
+			a.reset()
+			return
+		}
+		a.screen = screenConfirm
+	case screenDoctor:
+		a.gen++
+		a.busy = false
+		a.doctor = nil
+		a.screen = screenPoli
+	case screenSummary:
+		if len(a.doctors) > 1 {
+			a.screen = screenDoctor
+		} else {
+			a.screen = screenPoli
+		}
+	default:
+		a.reset()
+	}
 }
 
 // async runs work in a goroutine then applies the result on the UI thread.
@@ -367,7 +358,12 @@ func (a *app) startBlank() {
 
 func (a *app) search() {
 	// The identity type and the digits sent are read in one place, from the
-	// box content as-is. The Cari button is already dead if the digits are invalid.
+	// box content as-is. The Cari button is already dead if the digits are
+	// invalid; the guard also keeps a second Enter or tap from starting a
+	// second lookup while the first one is still running.
+	if a.busy {
+		return
+	}
 	parsed := ParseIdentifier(a.digits)
 	if !parsed.OK() {
 		return
@@ -496,6 +492,13 @@ func (a *app) queueBody() QueueBody {
 func (a *app) showTicket(res *QueueResult) {
 	a.result = res
 	a.screen = screenTicket
+	a.ticketCounting = res != nil
+	a.ticketLastTick = time.Time{}
+	if a.ticketCounting {
+		a.ticketLeft = a.ticketResetDuration()
+	} else {
+		a.ticketLeft = 0
+	}
 	a.printTicket(res)
 }
 

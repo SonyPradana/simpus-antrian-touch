@@ -21,6 +21,10 @@ type Config struct {
 	APIKey     string `json:"api_key"`
 	PoscheckID string `json:"poscheck_id"`
 	PetugasID  string `json:"petugas_id"`
+	// Theme selects the kiosk palette in theme.go. Empty or unknown values
+	// fall back to "lotus-terang"; the choice can become a staff setting
+	// later without changing the screens.
+	Theme string `json:"theme"`
 	// Mock uses made-up data in memory, to develop screens without a server
 	// and without a database.
 	Mock bool `json:"mock"`
@@ -31,6 +35,11 @@ type Config struct {
 	// but no row is written to the database. Used when testing the kiosk
 	// against the production server. Default false = take a real number.
 	DryRun bool `json:"dry_run"`
+	// TicketResetSeconds is how long the number screen waits before returning
+	// to the start. Default 10; values below 5 are raised to 5; zero, negative
+	// and non-numeric values use the default. A bad value never stops the
+	// kiosk from loading its config.
+	TicketResetSeconds ticketResetValue `json:"ticket_reset_seconds"`
 	// Print configures the raster queue card. Empty printer_name means
 	// printing is off: the number still shows on screen and nothing is
 	// printed.
@@ -203,9 +212,41 @@ func (c *Config) cardJobOptions() cardJobOptions {
 }
 
 const (
-	defaultServerURL = "http://localhost:8080"
-	configFileName   = "config.json"
+	defaultServerURL          = "http://localhost:8080"
+	configFileName            = "config.json"
+	defaultTicketResetSeconds = 10
+	minTicketResetSeconds     = 5
 )
+
+// ticketResetValue reads ticket_reset_seconds without letting a mistyped value
+// break the whole config file. Anything that is not a JSON integer becomes 0,
+// which normalize turns into the default.
+type ticketResetValue int
+
+func (v *ticketResetValue) UnmarshalJSON(data []byte) error {
+	var n int
+	if err := json.Unmarshal(data, &n); err != nil {
+		*v = 0
+		return nil
+	}
+	*v = ticketResetValue(n)
+	return nil
+}
+
+// ticketResetSeconds is the effective wait before the ticket screen resets.
+func (c *Config) ticketResetSeconds() int {
+	n := 0
+	if c != nil {
+		n = int(c.TicketResetSeconds)
+	}
+	if n <= 0 {
+		return defaultTicketResetSeconds
+	}
+	if n < minTicketResetSeconds {
+		return minTicketResetSeconds
+	}
+	return n
+}
 
 // LoadConfig reads config.json. Search order: CONFIG_FILE, exe folder,
 // then the working folder (so `go run` and `go tool mygo dev` also work).
@@ -290,6 +331,8 @@ func (c *Config) normalize() {
 	c.APIKey = strings.TrimSpace(c.APIKey)
 	c.PoscheckID = strings.TrimSpace(c.PoscheckID)
 	c.PetugasID = strings.TrimSpace(c.PetugasID)
+	c.Theme = themeNameOrDefault(c.Theme)
+	c.TicketResetSeconds = ticketResetValue(c.ticketResetSeconds())
 
 	c.Print.PrinterName = strings.TrimSpace(c.Print.PrinterName)
 	c.Print.Puskesmas = strings.TrimSpace(c.Print.Puskesmas)

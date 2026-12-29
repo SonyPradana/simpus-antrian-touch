@@ -3,9 +3,11 @@
   "api_key": "",
   "poscheck_id": "",
   "petugas_id": "",
+  "theme": "lotus-terang",
   "mock": true,
   "dry_run": true,
   "windowed": false,
+  "ticket_reset_seconds": 10,
   "autostart": false,
   "print": {
     "printer_name": "",
