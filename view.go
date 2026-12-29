@@ -40,6 +40,18 @@ const (
 	poliCardMaxHeight     float32 = 200
 	doctorButtonMinHeight float32 = 72
 	doctorButtonMaxHeight float32 = 200
+
+	// The summary card is sized by its content, never stretched to fill the
+	// screen. On short windows it tightens just enough to keep five rows above
+	// the locked action bar without clipping the rows.
+	summaryCardPad           float32 = 24
+	summaryRowMinHeight      float32 = 60
+	summaryRowMinHeightShort float32 = 56
+	summaryRowGap            float32 = 16
+	summaryRowGapShort       float32 = 8
+	summaryLabelWidth        float32 = 200
+	summaryLabelWidthShort   float32 = 140
+	summaryRowGapX           float32 = 16
 )
 
 func layoutFor(c *ui.Context) screenLayout {
@@ -184,11 +196,28 @@ func (l screenLayout) doctorFont(buttonH float32) float32 {
 	return clampSize(buttonH*0.16, 22, 30)
 }
 
-// summaryRowHeight applies the same rule to the summary card. Its rows have
-// no captions, and the card's own padding is taken out before dividing.
-func (l screenLayout) summaryRowHeight(rows int) float32 {
-	room := l.blocksHeight(true, l.sectionGap) - 2*l.cardPad
-	return fitRows(room, rows, 0, l.itemGap, 56, 120)
+// summaryRowMinHeight is the fixed row height for the content-sized summary
+// card. Short windows use the lower bound of the 56-64px range to keep all
+// rows visible without scrolling.
+func (l screenLayout) summaryRowMinHeight() float32 {
+	if l.windowHeight > 0 && l.windowHeight < 650 {
+		return summaryRowMinHeightShort
+	}
+	return summaryRowMinHeight
+}
+
+func (l screenLayout) summaryRowGap() float32 {
+	if l.windowHeight > 0 && l.windowHeight < 650 {
+		return summaryRowGapShort
+	}
+	return summaryRowGap
+}
+
+func (l screenLayout) summaryLabelWidth() float32 {
+	if l.windowHeight > 0 && l.windowHeight < 650 {
+		return summaryLabelWidthShort
+	}
+	return summaryLabelWidth
 }
 
 // actionWidths fits the bottom action bar into the window. The fixed widths
@@ -828,51 +857,46 @@ func (a *app) doctorScreen(c *ui.Context) {
 func (a *app) summary(c *ui.Context) {
 	t := c.Theme()
 	l := layoutFor(c)
-	rows := 0
-	if a.lookupRes != nil && a.lookupRes.Patient != nil {
-		rows += 2
-	}
-	if a.poli != nil {
-		rows++
-	}
-	if a.doctor != nil {
-		rows++
-	}
-	if a.lookupRes != nil {
-		rows++
-	}
-	rowH := l.summaryRowHeight(rows)
-	ui.Column(c).Grow(1).Gap(l.sectionGap).Children(func() {
+	// No Grow here: the title and card sit at the top of the viewport and the
+	// remaining space below stays empty.
+	ui.Column(c).WidthPercent(100).Gap(l.sectionGap).Children(func() {
 		ui.Text(c, "Periksa kembali").FontSize(30).Bold()
-		ui.Column(c).WidthPercent(100).Gap(l.itemGap).Padding(l.cardPad).
+		ui.Column(c).WidthPercent(100).Gap(l.summaryRowGap()).Padding(summaryCardPad).
 			Radius(t.Radius).Background(t.Surface).Children(func() {
 			if a.lookupRes != nil && a.lookupRes.Patient != nil {
-				a.summaryRow(c, "Nama", a.lookupRes.Patient.Nama, rowH)
-				a.summaryRow(c, "No. RM", a.lookupRes.Patient.NoRM, rowH)
+				a.summaryRow(c, "Nama", a.lookupRes.Patient.Nama, false)
+				a.summaryRow(c, "No. RM", a.lookupRes.Patient.NoRM, false)
 			}
 			if a.poli != nil {
-				a.summaryRow(c, "Poli", a.poli.Nama, rowH)
+				a.summaryRow(c, "Poli", a.poli.Nama, true)
 			}
 			if a.doctor != nil {
-				a.summaryRow(c, "Dokter", a.doctor.NamaDokter, rowH)
+				a.summaryRow(c, "Dokter", a.doctor.NamaDokter, true)
 			}
 			if a.lookupRes != nil {
 				a.summaryRowColor(c, "Jaminan",
 					guaranteeOf(a.lookupRes.Patient, a.lookupRes.BPJS),
-					guaranteeColor(c, a.lookupRes.Patient, a.lookupRes.BPJS), rowH)
+					guaranteeColor(c, a.lookupRes.Patient, a.lookupRes.BPJS), false)
 			}
 		})
 	})
 }
 
-func (a *app) summaryRow(c *ui.Context, label, value string, height float32) {
-	a.summaryRowColor(c, label, value, c.Theme().Text, height)
+func (a *app) summaryRow(c *ui.Context, label, value string, emphasized bool) {
+	a.summaryRowColor(c, label, value, c.Theme().Text, emphasized)
 }
 
-func (a *app) summaryRowColor(c *ui.Context, label, value string, color ui.Color, height float32) {
-	ui.Row(c).Height(height).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(20).Width(200).TextColor(c.Theme().TextMuted)
-		ui.Text(c, value).FontSize(28).TextColor(color).Grow(1)
+func (a *app) summaryRowColor(c *ui.Context, label, value string, color ui.Color, emphasized bool) {
+	l := layoutFor(c)
+	ui.Row(c).MinHeight(l.summaryRowMinHeight()).Gap(summaryRowGapX).
+		AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(20).Width(l.summaryLabelWidth()).
+			TextColor(c.Theme().TextMuted)
+		if emphasized {
+			ui.Text(c, value).FontSize(32).Bold().TextColor(color).Grow(1)
+		} else {
+			ui.Text(c, value).FontSize(28).TextColor(color).Grow(1)
+		}
 	})
 }
 
