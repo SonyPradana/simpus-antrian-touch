@@ -56,8 +56,8 @@ The card reads these queue fields, so a relay must forward them:
 |---|---|
 | `patient.nama`, `patient.no_rm`, `patient.tanggal_lahir` | DATA PASIEN block |
 | `patient.alamat` | `ALAMAT` row on the detail card |
-| `patient.jenis_pasien` | `JAMINAN` row, printed as written in SIMPUS |
-| `bpjs.aktif`, `bpjs.jenis_peserta` | `(NONAKTIF)` note and the fallback guarantee |
+| `patient.jenis_pasien` | `JAMINAN` row: the SIMPUS patient type, trimmed and printed in uppercase. Examples: `UMUM`, `BPJS PBI`, `BPJS NON PBI`, `UMUM - LUAR WILAYAH`, `BPJS PBI FASKES LUAR`, `BPJS NON PBI FASKES LUAR`. An empty value becomes `UMUM` |
+| `bpjs.aktif` | `(NONAKTIF)` note added to the SIMPUS guarantee when BPJS is verified inactive |
 | `antrian.*`, `poli.nama`, `dokter.nama_dokter` | queue number, room, doctor, clock |
 | `lokasi` | `LOKASI` row (`poschecks.nama`); only drawn when the kiosk sets `print.show_lokasi: true` |
 

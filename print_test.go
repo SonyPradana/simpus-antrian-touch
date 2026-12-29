@@ -87,26 +87,30 @@ func TestCardFromQueueMapsFacts(t *testing.T) {
 	if c.NoRM != "000123" {
 		t.Errorf("no RM %q, want the plain digits 000123", c.NoRM)
 	}
-	if c.Guarantor != "BPJS" {
-		t.Errorf("guarantor %q, want BPJS", c.Guarantor)
+	if c.Guarantor != "UMUM" {
+		t.Errorf("guarantor %q, want UMUM when SIMPUS has no patient type", c.Guarantor)
 	}
 	if c.Variant != variantDetail {
 		t.Errorf("variant %v, want detail", c.Variant)
 	}
 }
 
-func TestCardMapsAddressAndRawGuarantee(t *testing.T) {
+func TestCardMapsAddressAndPrintedGuarantee(t *testing.T) {
 	res := ticketResult()
 	res.Patient.Alamat = "Dusun Keji RT 02 RW 03, Desa Keji"
-	res.Patient.JenisPasien = "BPJS NON PBI FASKES LUAR"
+	res.Patient.JenisPasien = "Bpjs Non Pbi Faskes Luar"
 	res.Patient.IsBPJS = true
+	res.BPJS = &BPJSStatus{IsBPJS: true, JenisPeserta: "PBI"}
 	c := cardFromQueue(res, &Config{}, time.Now())
 
 	if c.Alamat != res.Patient.Alamat {
 		t.Errorf("alamat %q, want %q", c.Alamat, res.Patient.Alamat)
 	}
 	if c.Guarantor != "BPJS NON PBI FASKES LUAR" {
-		t.Errorf("guarantor %q, want the raw patient type", c.Guarantor)
+		t.Errorf("guarantor %q, want the SIMPUS type uppercased", c.Guarantor)
+	}
+	if guaranteeOf(res.Patient, res.BPJS) != "Bpjs Non Pbi Faskes Luar" {
+		t.Error("screen guarantee must keep the SIMPUS value as returned")
 	}
 }
 
@@ -276,6 +280,33 @@ func TestGuaranteeOf(t *testing.T) {
 	}
 }
 
+func TestPrintedGuarantee(t *testing.T) {
+	inactive := false
+	cases := []struct {
+		name string
+		p    *Patient
+		b    *BPJSStatus
+		want string
+	}{
+		{"empty SIMPUS type falls back to UMUM", &Patient{}, nil, "UMUM"},
+		{"nil patient falls back to UMUM", nil, nil, "UMUM"},
+		{"bpjs participant is not a fallback", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, JenisPeserta: "PBI"}, "UMUM"},
+		{"01 Umum", &Patient{JenisPasien: "Umum"}, nil, "UMUM"},
+		{"02 BPJS PBI", &Patient{JenisPasien: "BPJS PBI"}, nil, "BPJS PBI"},
+		{"03 BPJS NON PBI", &Patient{JenisPasien: "BPJS NON PBI"}, nil, "BPJS NON PBI"},
+		{"07 Umum - Luar Wilayah", &Patient{JenisPasien: "Umum - Luar Wilayah"}, nil, "UMUM - LUAR WILAYAH"},
+		{"09 BPJS PBI Faskes Luar", &Patient{JenisPasien: "BPJS PBI Faskes Luar"}, nil, "BPJS PBI FASKES LUAR"},
+		{"10 BPJS NON PBI Faskes Luar", &Patient{JenisPasien: "BPJS NON PBI Faskes Luar"}, nil, "BPJS NON PBI FASKES LUAR"},
+		{"inactive BPJS note is kept", &Patient{JenisPasien: "BPJS PBI", IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS PBI (NONAKTIF)"},
+		{"inactive non-BPJS is not marked", &Patient{JenisPasien: "Umum"}, &BPJSStatus{Aktif: &inactive}, "UMUM"},
+	}
+	for _, c := range cases {
+		if got := printedGuarantee(c.p, c.b); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestFormatRM(t *testing.T) {
 	cases := map[string]string{
 		"000123":       "000123",
@@ -337,8 +368,9 @@ func TestRenderSheets(t *testing.T) {
 func TestRenderDetailShowsAddressAndGuarantee(t *testing.T) {
 	res := ticketResult()
 	res.Patient.Alamat = "Dusun Keji RT 02 RW 03, Desa Keji"
-	res.Patient.JenisPasien = "BPJS NON PBI FASKES LUAR"
+	res.Patient.JenisPasien = "Bpjs Non Pbi Faskes Luar"
 	res.Patient.IsBPJS = true
+	res.BPJS = &BPJSStatus{IsBPJS: true, JenisPeserta: "PBI"}
 	c := cardFromQueue(res, &Config{Print: PrintConfig{
 		Puskesmas:  "UPTD PUSKESMAS LEREP",
 		ShowLokasi: true,

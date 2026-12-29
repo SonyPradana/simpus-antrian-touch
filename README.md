@@ -187,7 +187,7 @@ Each field on the card comes from one place:
 | `LOKASI` | `lokasi` from the server (`poschecks.nama`: Puskesmas Induk, PKD, PUSTU), then `poscheck_id`. Hidden unless `print.show_lokasi` is `true` |
 | `ALAMAT` | `patient.alamat`, the domicile address in SIMPUS (detail card only) |
 | `NO. RM` | `patient.no_rm`, digits only: `0012345`, not `00-12-345` |
-| `JAMINAN` | `patient.jenis_pasien` as written in SIMPUS, for example `BPJS NON PBI FASKES LUAR`; then `bpjs.jenis_peserta`; then `BPJS`/`UMUM`. An inactive BPJS card adds `(NONAKTIF)` |
+| `JAMINAN` | `patient.jenis_pasien` from SIMPUS, trimmed and uppercased for readability. SIMPUS may send any patient type, for example `UMUM`, `BPJS PBI`, `BPJS NON PBI`, `UMUM - LUAR WILAYAH`, `BPJS PBI FASKES LUAR`, or `BPJS NON PBI FASKES LUAR`. An empty value prints `UMUM`; a verified inactive BPJS card adds `(NONAKTIF)` |
 
 The header is local deployment data. `bpjs.nama_provider` is the faskes that
 issued the BPJS card, not this puskesmas, so it is never used as the header.
@@ -229,10 +229,9 @@ tearing the two sheets apart by hand.
 
 `SERVER_PROMPT.md` used to hold a follow-up request for `simpus-antrian-server`.
 That request is now answered by the server itself: `patient.alamat`,
-`patient.jenis_pasien`, and `lokasi` are already in the queue response. The one
-remaining gap is `simpus-antrian-client`, whose `buildPrintQueue` drops
-`jenis_pasien`; until that ships, cards printed through the web client fall back
-to `bpjs.jenis_peserta`.
+`patient.jenis_pasien`, and `lokasi` are already in the queue response.
+`simpus-antrian-client` forwards the same fields through `buildPrintQueue`, so
+cards printed through the web client use the SIMPUS guarantee as well.
 
 Install the printer in Windows first, the way the vendor instructs, then copy
 its name exactly — a typo is the most common failure:
