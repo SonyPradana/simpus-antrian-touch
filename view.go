@@ -15,7 +15,12 @@ import (
 // keep their minimum touch height; the space around them gives way first.
 type screenLayout struct {
 	pageX, pageY float32
+	// pageTop is the top margin. It is smaller than pageY on short windows so
+	// the fixed footer keeps its place while the content above gives room to
+	// the Petugas gap.
+	pageTop      float32
 	sectionGap   float32
+	frameGap     float32
 	componentGap float32
 	itemGap      float32
 	cardPad      float32
@@ -52,6 +57,11 @@ const (
 	summaryLabelWidth        float32 = 200
 	summaryLabelWidthShort   float32 = 140
 	summaryRowGapX           float32 = 16
+
+	// The Petugas button sits in the footer below the action bar. Keep at
+	// least this much space between it and the buttons above, without moving
+	// the Petugas button itself.
+	minFooterGap float32 = 24
 )
 
 func layoutFor(c *ui.Context) screenLayout {
@@ -63,6 +73,7 @@ func layoutFor(c *ui.Context) screenLayout {
 	// needs room for the long cluster names.
 	pageY := t.Space(3.5) // 28
 	sectionGap := t.Space(2)
+	frameGap := sectionGap
 	componentGap := t.Space(1.75)
 	itemGap := t.Space(1.25)
 	cardPad := t.Space(2.5)
@@ -71,6 +82,10 @@ func layoutFor(c *ui.Context) screenLayout {
 	case windowH < 650:
 		pageY = t.Space(1)
 		sectionGap = t.Space(0.75)
+		// The frame gaps around the header, scroll, action bar and footer
+		// tighten further here: the top margin is too small to give the
+		// whole Petugas clearance on its own.
+		frameGap = t.Space(0.25)
 		componentGap = t.Space(0.75)
 		itemGap = t.Space(0.5)
 		cardPad = t.Space(1)
@@ -78,6 +93,7 @@ func layoutFor(c *ui.Context) screenLayout {
 	case windowH < 700:
 		pageY = t.Space(2.25)
 		sectionGap = t.Space(1.5)
+		frameGap = sectionGap
 		componentGap = t.Space(1.25)
 		itemGap = t.Space(1)
 		cardPad = t.Space(2)
@@ -85,16 +101,27 @@ func layoutFor(c *ui.Context) screenLayout {
 	case windowH < 900:
 		pageY = t.Space(3)
 		sectionGap = t.Space(1.75)
+		frameGap = sectionGap
 		componentGap = t.Space(1.5)
 		itemGap = t.Space(1.125)
 		cardPad = t.Space(2.25)
 		actionGap = t.Space(1.375)
 	}
 
+	// The footer clearance plus the smaller top margin keep every scrolling
+	// viewport the same height as before the Petugas gap was added: the
+	// margin gives back exactly the room the footer takes for the gap.
+	pageTop := pageY + 4*sectionGap - minFooterGap - 3*frameGap
+	if pageTop < 0 {
+		pageTop = 0
+	}
+
 	return screenLayout{
 		pageX:        t.Space(5), // 40
 		pageY:        pageY,
+		pageTop:      pageTop,
 		sectionGap:   sectionGap,
+		frameGap:     frameGap,
 		componentGap: componentGap,
 		itemGap:      itemGap,
 		cardPad:      cardPad,
@@ -105,6 +132,17 @@ func layoutFor(c *ui.Context) screenLayout {
 	}
 }
 
+// footerClearance is the extra space above the footer so the query button is
+// at least minFooterGap from an action button, even when the window is short
+// and the frame gap is tight. It is padding inside the footer row, so the
+// Petugas button itself stays on the same bottom line.
+func (l screenLayout) footerClearance() float32 {
+	if l.frameGap >= minFooterGap {
+		return 0
+	}
+	return minFooterGap - l.frameGap
+}
+
 // contentHeight is the vertical room for the scrolling body between the
 // header and the footer/action bar, after the fixed pieces and the gaps
 // between them are taken out.
@@ -113,11 +151,12 @@ func (l screenLayout) contentHeight(hasAction bool) float32 {
 	if hasAction {
 		children++
 	}
-	fixed := headerRowHeight + dividerHeight + footerHeight + (children-1)*l.sectionGap
+	fixed := headerRowHeight + dividerHeight + footerHeight + l.footerClearance() +
+		(children-1)*l.frameGap
 	if hasAction {
 		fixed += navButtonHeight
 	}
-	h := l.windowHeight - 2*l.pageY - fixed
+	h := l.windowHeight - l.pageTop - l.pageY - fixed
 	if h < 0 {
 		return 0
 	}
@@ -364,10 +403,10 @@ func (a *app) view(c *ui.Context) {
 		a.staffOpen = true
 	})
 
-	ui.Column(c).Fill().PaddingX(l.pageX).PaddingY(l.pageY).Gap(l.sectionGap).
+	ui.Column(c).Fill().Padding(l.pageTop, l.pageX, l.pageY, l.pageX).
 		AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).WidthPercent(100).MaxWidth(l.contentMax).
-			MinHeight(0).AlignSelf(ui.Center).Gap(l.sectionGap).Children(func() {
+			MinHeight(0).AlignSelf(ui.Center).Gap(l.frameGap).Children(func() {
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "Antrian Pendaftaran").FontSize(28).Bold()
 				ui.Spacer(c)
@@ -965,7 +1004,9 @@ func (a *app) emptyOrBusy(c *ui.Context, empty string) {
 // missed it too because the target was small. A small button labeled "Petugas"
 // is more honest — the kiosk must always have a visible way out.
 func (a *app) footer(c *ui.Context) {
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
+	l := layoutFor(c)
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).
+		Padding(l.footerClearance(), 0, 0, 0).Children(func() {
 		if a.busy {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
