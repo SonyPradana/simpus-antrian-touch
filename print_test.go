@@ -168,6 +168,16 @@ func TestCardVariantIsAutomatic(t *testing.T) {
 			want: variantCompact,
 		},
 		{
+			name: "blank BPJS fallback keeps saved identity",
+			res: func() *QueueResult {
+				res := ticketResult()
+				res.Mode = "blank"
+				res.FallbackNonAktif = true
+				return res
+			},
+			want: variantDetail,
+		},
+		{
 			name: "registration without patient",
 			res: func() *QueueResult {
 				res := ticketResult()
@@ -218,6 +228,63 @@ func TestCardBlankHasNoPatientData(t *testing.T) {
 	}
 	if c.Variant != variantCompact {
 		t.Errorf("blank card variant %v, want compact", c.Variant)
+	}
+}
+
+// After repeated BPJS_INACTIVE answers the queue is blank, but the paper must
+// still identify the patient and make the non-active/new-number state explicit.
+func TestCardBPJSFallbackKeepsIdentity(t *testing.T) {
+	res := ticketResult()
+	res.Mode = "blank"
+	res.FallbackNonAktif = true
+	res.Patient.JenisPasien = "BPJS PBI FASKES LUAR"
+	res.Patient.IsBPJS = true
+	inactive := false
+	res.BPJS = &BPJSStatus{IsBPJS: true, Terverifikasi: true, Aktif: &inactive}
+
+	c := cardFromQueue(res, &Config{PoscheckID: "01"}, time.Now())
+	if !c.Blank || !c.FallbackNonAktif {
+		t.Errorf("card flags blank=%t fallback=%t, want true/true", c.Blank, c.FallbackNonAktif)
+	}
+	if c.Variant != variantDetail {
+		t.Errorf("variant %v, want detail so identity is printed", c.Variant)
+	}
+	if c.PatientName != "SITI RAHAYU" || c.NoRM != "000123" || c.Alamat != "" {
+		t.Errorf("saved identity not mapped: %+v", c)
+	}
+	if c.Guarantor != "BPJS PBI FASKES LUAR (NONAKTIF)" {
+		t.Errorf("guarantor %q, want the SIMPUS label with NONAKTIF", c.Guarantor)
+	}
+
+	opts := renderOptions{WidthDots: 384}
+	patient := renderCard(c, sheetPatient, opts)
+	for _, want := range []string{
+		"DATA PASIEN",
+		"NAMA",
+		"SITI RAHAYU",
+		"NO. RM",
+		"000123",
+		"JAMINAN",
+		"BPJS PBI FASKES LUAR",
+		"NONAKTIF",
+		"NOMOR BARU - DAFTAR DI LOKET",
+	} {
+		if !hasText(patient.Texts, want) {
+			t.Errorf("fallback card is missing %q", want)
+		}
+	}
+	if hasText(patient.Texts, "Di depan Anda") {
+		t.Error("the fallback footer must replace the normal waiting note")
+	}
+
+	staff := renderCard(c, sheetStaff, opts)
+	if !hasText(staff.Texts, "NOMOR BARU - DAFTAR DI LOKET") {
+		t.Error("staff sheet is missing the new-number note")
+	}
+	if h := patient.Image.Bounds().Dy(); h > 101*8 {
+		t.Errorf("fallback card height %d, want <= 808 dots (101 mm)", h)
+	} else if h+16 > 104*8 {
+		t.Errorf("fallback card plus feed %d, want <= 832 dots (104 mm)", h+16)
 	}
 }
 
@@ -298,6 +365,7 @@ func TestPrintedGuarantee(t *testing.T) {
 		{"09 BPJS PBI Faskes Luar", &Patient{JenisPasien: "BPJS PBI Faskes Luar"}, nil, "BPJS PBI FASKES LUAR"},
 		{"10 BPJS NON PBI Faskes Luar", &Patient{JenisPasien: "BPJS NON PBI Faskes Luar"}, nil, "BPJS NON PBI FASKES LUAR"},
 		{"inactive BPJS note is kept", &Patient{JenisPasien: "BPJS PBI", IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS PBI (NONAKTIF)"},
+		{"empty type with inactive BPJS", &Patient{IsBPJS: true}, &BPJSStatus{IsBPJS: true, Aktif: &inactive}, "BPJS (NONAKTIF)"},
 		{"inactive non-BPJS is not marked", &Patient{JenisPasien: "Umum"}, &BPJSStatus{Aktif: &inactive}, "UMUM"},
 	}
 	for _, c := range cases {

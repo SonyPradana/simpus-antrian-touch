@@ -49,13 +49,17 @@ type cardData struct {
 	// for readability. An empty value prints UMUM. A verified inactive BPJS
 	// card adds a NONAKTIF note. The screen keeps its own formatting through
 	// guaranteeOf; this field is only for paper.
-	Guarantor  string
-	Waiting    int
-	Blank      bool
-	Sample     bool
-	DryRun     bool
-	Registered bool
-	PrintedAt  time.Time
+	Guarantor string
+	Waiting   int
+	Blank     bool
+	// FallbackNonAktif marks a blank queue taken after repeated BPJS_INACTIVE
+	// answers. The queue is still blank/new, but the paper keeps the saved
+	// patient identity and prints an extra counter note.
+	FallbackNonAktif bool
+	Sample           bool
+	DryRun           bool
+	Registered       bool
+	PrintedAt        time.Time
 	// Variant is chosen from the data, never from config: a real patient
 	// gets the detail card, everyone else gets the compact queue-only card.
 	Variant cardVariant
@@ -78,6 +82,7 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 	c.DryRun = res.DryRun
 	c.Registered = res.SudahTerdaftar
 	c.Blank = res.Mode == "blank"
+	c.FallbackNonAktif = res.FallbackNonAktif
 
 	// LOKASI is the server's poscheck name (Puskesmas Induk, PKD Keji, ...).
 	// The BPJS provider is not a location and must not be used here.
@@ -105,7 +110,7 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 		c.Alamat = strings.TrimSpace(res.Patient.Alamat)
 	}
 
-	if c.Blank {
+	if c.Blank && !c.FallbackNonAktif {
 		// A new patient has no data yet. The compact card deliberately has
 		// no patient section at all; identity is completed at the counter.
 		c.PatientName, c.BirthDate, c.Age, c.NoRM, c.Alamat, c.Guarantor = "", "", "", "", "", ""
@@ -115,8 +120,10 @@ func cardFromQueue(res *QueueResult, cfg *Config, now time.Time) cardData {
 
 	// Detail only when the server really returned an existing patient. A
 	// blank queue, a fallback without a patient, or an incomplete result all
-	// become the compact queue-only card.
-	if !c.Blank && res.Patient != nil && c.PatientName != "" {
+	// become the compact queue-only card. The BPJS fallback is the exception:
+	// its saved identity is the only link between the blank number and the
+	// patient at the counter.
+	if (!c.Blank || c.FallbackNonAktif) && res.Patient != nil && c.PatientName != "" {
 		c.Variant = variantDetail
 	}
 	return c
@@ -189,6 +196,9 @@ func printedGuarantee(p *Patient, b *BPJSStatus) string {
 	}
 	jenis := strings.TrimSpace(p.JenisPasien)
 	if jenis == "" {
+		if bpjsInactive(p, b) {
+			return "BPJS (NONAKTIF)"
+		}
 		return "UMUM"
 	}
 	label := strings.ToUpper(jenis)

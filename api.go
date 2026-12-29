@@ -108,6 +108,11 @@ type QueueResult struct {
 	Lokasi         string      `json:"lokasi"`
 	DryRun         bool        `json:"dry_run"`
 	SudahTerdaftar bool        `json:"sudah_terdaftar"`
+
+	// FallbackNonAktif is a kiosk-only marker for a blank queue taken after
+	// the server said the patient's BPJS is inactive. It is not part of the
+	// server contract, so it is never serialized.
+	FallbackNonAktif bool `json:"-"`
 }
 
 // APIError is a domain error from the server, complete with code and HTTP

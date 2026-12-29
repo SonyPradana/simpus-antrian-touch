@@ -21,6 +21,12 @@ const (
 	idleWarn    = idleTimeout - 20*time.Second
 
 	requestTimeout = 20 * time.Second
+
+	// maxBPJSInactiveAttempts is the total number of registration attempts
+	// for an existing patient whose BPJS keeps coming back inactive. After
+	// the first two, the next press takes a blank/number-only queue instead
+	// of asking the server to register the inactive card again.
+	maxBPJSInactiveAttempts = 3
 )
 
 type screen int
@@ -68,6 +74,17 @@ type app struct {
 	doctors   []Doctor
 	doctor    *Doctor
 	result    *QueueResult
+
+	// bpjsInactiveAttempts counts consecutive BPJS_INACTIVE answers at the
+	// final queue step. After two, the next press falls back to a blank queue
+	// so the patient still gets a number.
+	bpjsInactiveAttempts int
+	// fallbackActive switches the current session to a blank/new queue after
+	// repeated BPJS_INACTIVE answers. The saved patient keeps the paper
+	// useful even though the queue itself carries no identity.
+	fallbackActive  bool
+	fallbackPatient *Patient
+	fallbackBPJS    *BPJSStatus
 
 	busy   bool
 	errMsg string
@@ -254,9 +271,20 @@ func (a *app) reset() {
 	a.result = nil
 	a.busy = false
 	a.errMsg = ""
+	a.clearBPJSFallback()
 	a.ticketLeft = 0
 	a.ticketCounting = false
 	a.ticketLastTick = time.Time{}
+}
+
+// clearBPJSFallback drops the retry/fallback state. It runs whenever the
+// identity changes or the session ends; going back one screen keeps it, so
+// the third attempt still takes a blank number.
+func (a *app) clearBPJSFallback() {
+	a.bpjsInactiveAttempts = 0
+	a.fallbackActive = false
+	a.fallbackPatient = nil
+	a.fallbackBPJS = nil
 }
 
 // cancel is the one-tap way back to the start screen. It is deliberately
@@ -276,6 +304,7 @@ func (a *app) goBack() {
 	switch a.screen {
 	case screenConfirm:
 		a.lookupRes = nil
+		a.clearBPJSFallback()
 		a.screen = screenIdentify
 	case screenPoli:
 		a.gen++
@@ -342,6 +371,7 @@ func (a *app) startIdentify() {
 	a.digits = ""
 	a.blank = false
 	a.errMsg = ""
+	a.clearBPJSFallback()
 }
 
 // startBlank is for patients with no record in SIMPUS yet. The server only
@@ -352,6 +382,7 @@ func (a *app) startBlank() {
 	a.poli = nil
 	a.doctor = nil
 	a.errMsg = ""
+	a.clearBPJSFallback()
 	a.screen = screenPoli
 	a.loadPolis()
 }
@@ -370,6 +401,9 @@ func (a *app) search() {
 	}
 	identType, value := parsed.Kind, parsed.Value
 	a.busy, a.errMsg = true, ""
+	// A new search is a new attempt sequence: the retry/fallback state from
+	// the previous identity must not follow this patient.
+	a.clearBPJSFallback()
 
 	gen := a.gen
 
@@ -452,20 +486,25 @@ func (a *app) loadDoctors(poliID string) {
 }
 
 func (a *app) queueBody() QueueBody {
+	// Mode is decided in one place via ModeForLookup, then the body follows
+	// the server rules: blank mode rejects identity and petugas_id
+	// (400 INVALID_INPUT). A BPJS fallback deliberately takes the blank path
+	// with the same poli/doctor/poscheck.
+	mode := "blank"
+	if !a.fallbackActive && !a.blank && a.lookupRes != nil {
+		mode = ModeForLookup(a.lookupRes)
+	}
+	return a.queueBodyForMode(mode)
+}
+
+func (a *app) queueBodyForMode(mode string) QueueBody {
 	body := QueueBody{
 		PoliID:     a.poli.ID,
 		KodeDokter: a.doctor.KodeDokter,
 		PoscheckID: a.cfg.PoscheckID,
 		DryRun:     a.cfg.DryRun,
+		Mode:       mode,
 	}
-	// Mode is decided in one place via ModeForLookup, then the body follows
-	// the server rules: blank mode rejects identity and petugas_id
-	// (400 INVALID_INPUT).
-	mode := "blank"
-	if !a.blank && a.lookupRes != nil {
-		mode = ModeForLookup(a.lookupRes)
-	}
-	body.Mode = mode
 	if mode != "registration" {
 		return body
 	}
@@ -484,6 +523,46 @@ func (a *app) queueBody() QueueBody {
 		body.NoBPJS = parsed.Value
 	}
 	return body
+}
+
+// startBPJSFallback saves the patient from the last lookup and switches the
+// queue body to blank. This is used only after repeated BPJS_INACTIVE answers,
+// so the patient still gets a number; the saved identity is printed on paper.
+func (a *app) startBPJSFallback() {
+	if a.fallbackActive || a.blank || a.lookupRes == nil || a.lookupRes.Patient == nil {
+		return
+	}
+	p := *a.lookupRes.Patient
+	// The server has just verified that this patient's BPJS is not active.
+	// Mark the saved copy so the printed guarantee carries (NONAKTIF), even
+	// when SIMPUS has no explicit patient type.
+	p.IsBPJS = true
+	a.fallbackPatient = &p
+
+	inactive := false
+	b := &BPJSStatus{IsBPJS: true, Terverifikasi: true, Aktif: &inactive}
+	if a.lookupRes.BPJS != nil {
+		copy := *a.lookupRes.BPJS
+		b = &copy
+		b.IsBPJS = true
+		b.Terverifikasi = true
+		b.Aktif = &inactive
+	}
+	a.fallbackBPJS = b
+	a.fallbackActive = true
+}
+
+// applyBPJSFallback adds the saved patient and the non-active marker to the
+// blank queue result. The ticket screen keeps using the blank result; only the
+// printed card and the local result carry the identity.
+func (a *app) applyBPJSFallback(res *QueueResult) *QueueResult {
+	if res == nil || !a.fallbackActive || a.fallbackPatient == nil {
+		return res
+	}
+	res.Patient = a.fallbackPatient
+	res.BPJS = a.fallbackBPJS
+	res.FallbackNonAktif = true
+	return res
 }
 
 // showTicket is the single place a successful queue lands on screen. Both the
@@ -535,6 +614,13 @@ func (a *app) renderOptions() renderOptions {
 // submit takes a queue number. QUEUE_BUSY is retried at 1s/2s per the
 // contract; other errors are shown immediately.
 func (a *app) submit() {
+	// The first two BPJS_INACTIVE answers stay on the summary with the
+	// existing error, so the patient can retry or cancel. The next press
+	// takes a blank/new number instead of asking the server to register the
+	// inactive card again; the paper keeps the saved identity.
+	if !a.fallbackActive && a.bpjsInactiveAttempts >= maxBPJSInactiveAttempts-1 {
+		a.startBPJSFallback()
+	}
 	body := a.queueBody()
 	a.busy, a.errMsg = true, ""
 	gen := a.gen
@@ -561,13 +647,20 @@ func (a *app) submit() {
 			}
 			a.busy = false
 			if err != nil {
+				var apiErr *APIError
+				if errors.As(err, &apiErr) && apiErr.Code == "BPJS_INACTIVE" && !a.fallbackActive {
+					a.bpjsInactiveAttempts++
+					a.errMsg = errorText(err)
+					a.log.Event("queue BPJS nonaktif percobaan=%d", a.bpjsInactiveAttempts)
+					return
+				}
 				// 409 ALREADY_REGISTERED is not a failure: the number is still
 				// valid and is sent in the data.
-				var apiErr *APIError
 				if errors.As(err, &apiErr) && apiErr.Code == "ALREADY_REGISTERED" {
 					var existing QueueResult
 					if json.Unmarshal(apiErr.Data, &existing) == nil {
 						existing.SudahTerdaftar = true
+						existing = *a.applyBPJSFallback(&existing)
 						a.showTicket(&existing)
 						a.log.Event("queue sudah terdaftar kode=%s", existing.Queue.Kode)
 						return
@@ -576,9 +669,10 @@ func (a *app) submit() {
 				a.fail("queue", err)
 				return
 			}
+			res = a.applyBPJSFallback(res)
 			a.showTicket(res)
-			a.log.Event("queue kode=%s poli=%s dokter=%s mode=%s",
-				res.Queue.Kode, res.Poli.Nama, res.Dokter.NamaDokter, res.Mode)
+			a.log.Event("queue kode=%s poli=%s dokter=%s mode=%s fallback_nonaktif=%t",
+				res.Queue.Kode, res.Poli.Nama, res.Dokter.NamaDokter, res.Mode, res.FallbackNonAktif)
 		}
 	})
 }
